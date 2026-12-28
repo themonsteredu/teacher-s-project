@@ -460,7 +460,6 @@ function curriculumProgramMeta(program) {
 }
 
 /* ---------------- 카탈로그 (#/) ---------------- */
-const CARD_DECO = ['📚', '🧭', '🎨', '🔬'];
 let catalogFilter = {};
 
 route(/^#\/$/, async () => {
@@ -470,25 +469,25 @@ route(/^#\/$/, async () => {
   // The API already limits this list to the signed-in teacher's visible programs.
   const all = data.programs;
   const kw = state.search.trim().normalize('NFKC').toLocaleLowerCase();
-  const card = (p, i) => {
-    const details = [p.linkCount ? `링크 ${p.linkCount}` : '', p.aiappCount ? `웹앱 ${p.aiappCount}` : '', p.videoCount ? `영상 ${p.videoCount}` : '', p.fileCount ? `자료 ${p.fileCount}` : ''].filter(Boolean).join(' · ');
-    return `<div class="deck-card">
-      <div class="deck-thumb dg-${i % 4}"><div class="deco">${CARD_DECO[i % 4]}</div><div class="orb"></div><div class="dt">${esc(p.title)}</div></div>
-      <div class="body">
-        <p class="ct-card-labels">${curriculumProgramMeta(p).map(value => `<span>${esc(value)}</span>`).join('')}</p>
-        ${Curriculum.forProgram(p).purpose === 'test' ? '<span class="ct-test">테스트·검증용</span>' : ''}
-        <div class="desc">${esc(String(p.description || '').split('\n')[0].replace(/^#+\s*/, '')) || '설명 없음'}</div>
-        <div class="meta"><span class="small muted">${esc(details || '자료 준비 중')}</span><span style="display:flex;gap:6px;align-items:center">
-          ${isAdmin() && !p.published ? '<span class="badge gray">비공개</span>' : ''}
-          <a href="#/program/${esc(p.id)}" class="btn btn-primary btn-sm" style="white-space:nowrap">${icon('play')} 열기</a>
-        </span></div>
-      </div></div>`;
+  const card = (p) => {
+    const hasBook = Number(p.lessonCount) > 0;
+    const summary = p.title === '5학년 사회·인공지능 융합수업 · 삼국과 가야 생활 탐구실' ? '' :
+      (p.description || '').split(/\r?\n/).map(t=>t.trim()).find(t=>t&&!t.startsWith('#'));
+    return `<article class="book-line">
+      <div><span class="book-caption">${curriculumProgramMeta(p).map(esc).join(' · ')}</span>
+        <h2>${esc(p.title)}</h2>
+        ${summary ? `<p class="book-excerpt">${esc(summary.slice(0,100))}${summary.length>100?'…':''}</p>` : ''}
+        ${Curriculum.forProgram(p).purpose === 'test' ? '<small>테스트·검증용</small>' : ''}
+        ${isAdmin() && !p.published ? '<small>비공개</small>' : ''}
+      </div>
+      <div class="book-links">${hasBook ? `<a href="#/book/${esc(p.id)}">교재 열기 →</a>` : ''}
+        <a href="#/program/${esc(p.id)}">${hasBook ? '자료·설정' : '자료 열기 →'}</a></div></article>`;
   };
   shell('프로그램', `<div class="page-head">
-      <div><div class="ph-t">수업프로그램</div><div class="desc">학년과 교과를 선택해 수업을 찾아보세요.${state.search ? ` — 검색: "${esc(state.search)}"` : ''}</div></div>
+      <div><div class="ph-t">교재실</div><div class="desc">학년과 교과를 선택해 수업을 찾아보세요.${state.search ? ` — 검색: "${esc(state.search)}"` : ''}</div></div>
       ${state.search ? '<button class="btn btn-ghost btn-sm" id="clear-search">검색 지우기</button>' : ''}
       ${isAdmin() ? `<a class="btn btn-primary" href="#/manage">${icon('edit')} 프로그램 관리</a>` : ''}
-    </div><div class="ct-layout">${curriculumTree(all, catalogFilter, 'catalog-tree')}<div class="ct-results"><p class="ct-result-label" id="catalog-result-count" role="status" aria-live="polite"></p><div class="deck-cards" id="catalog-list"></div></div></div>`);
+    </div><div class="ct-layout">${curriculumTree(all, catalogFilter, 'catalog-tree')}<div class="ct-results"><p class="ct-result-label" id="catalog-result-count" role="status" aria-live="polite"></p><div class="book-list" id="catalog-list"></div></div></div>`);
   const draw = () => {
     const list = all.filter(program => Curriculum.matches(program, catalogFilter) && (!kw || Curriculum.searchText(program).normalize('NFKC').toLocaleLowerCase().includes(kw)));
     document.getElementById('catalog-result-count').textContent = `${curriculumFilterLabel(catalogFilter)} · ${list.length}개 수업`;
@@ -531,6 +530,7 @@ route(/^#\/program\/(\d+)$/, async (id) => {
   let data;
   try { data = await api('GET', `/api/programs/${id}`); }
   catch (e) { if (state.me) { toast(e.message, true); location.hash = '#/'; } return; }
+  data = globalThis.LessonBook?.current(data) || data;
   const p = data.program;
   const lessons = data.lessons || [];
   // 펴 둘 묶음: 0(공통) | 차시 id. 앞서 고른 것이 있으면 그것, 없으면 첫 차시를 편다.
@@ -614,7 +614,7 @@ route(/^#\/program\/(\d+)$/, async (id) => {
           <div class="dl-meta small muted">참여 코드 <b>${esc(String(b.code).toUpperCase())}</b> · 게시물 ${b.post_count}개 · ${b.is_open ? '진행 중' : '마감됨'}</div>
         </div>
       </div>
-      <div class="dl-actions"><a class="btn btn-soft btn-sm" href="#/boardview/${b.id}">열기</a></div>
+      <div class="dl-actions">${lessons.length ? `<a class="btn btn-primary btn-sm" href="#/teach/${b.id}">수업 진행</a>` : ''}<a class="btn btn-soft btn-sm" href="#/boardview/${b.id}">제출물·설정</a></div>
     </div>`;
 
   // 묶음마다 "전체 받기"가 하나씩 생기므로 id 대신 키로 구분해 눌렀을 때 찾아 쓴다
@@ -659,7 +659,7 @@ route(/^#\/program\/(\d+)$/, async (id) => {
     return `<details class="lesson-sec" id="lesson-sec-${g.key}" data-sec="${g.key}"${g.key === openKey ? ' open' : ''}>
       <summary><span class="ls-text"><span class="ls-name">${g.name}</span>${g.topic ? `<small class="ls-topic">${esc(g.topic)}</small>` : ''}</span>
         <span class="ls-count">${count ? `자료 ${count}` : '자료 없음'}</span><span class="ls-caret" aria-hidden="true">${icon('down')}</span></summary>
-      <div class="ls-body">${body.trim() || '<p class="empty-note">여기에 등록된 자료가 아직 없습니다.</p>'}</div>
+      <div class="ls-body">${g.key ? `<a class="btn btn-primary" href="#/book/${p.id}/${g.key}">이 차시 교재 열기</a>` : ''}${body.trim() || '<p class="empty-note">여기에 등록된 자료가 아직 없습니다.</p>'}</div>
     </details>`;
   };
   const allParts = groupParts(() => true);
@@ -677,7 +677,8 @@ route(/^#\/program\/(\d+)$/, async (id) => {
         <div class="ph-t">${esc(p.title)} ${p.published ? '' : '<span class="badge gray">비공개</span>'}</div>
         <div class="desc">${curriculumProgramMeta(p).map(value => esc(value)).join(' · ')}${lessons.length ? ` · ${lessons.length}차시` : ''} · 업데이트 ${esc(p.updated_at)}</div>${Curriculum.forProgram(p).purpose === 'test' ? '<span class="ct-test">테스트·검증용</span>' : ''}
       </div>
-      <div style="display:flex;gap:8px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${lessons.length ? `<a class="btn btn-primary" href="#/book/${p.id}">교재 열기</a>` : ''}
         ${isAdmin() ? `
           <button class="btn btn-ghost btn-sm" id="pub-toggle">${p.published ? `${icon('eyeOff')} 비공개로 전환` : `${icon('eye')} 공개하기`}</button>
           <a class="btn btn-soft btn-sm" href="#/course/${p.id}">구성별 자료</a><a class="btn btn-ghost btn-sm" href="#/manage/${p.id}">${icon('edit')} 편집</a>` : ''}
@@ -1039,7 +1040,7 @@ function postCardHtml(p, { forTeacher = false, manageable = false } = {}) {
     <div class="post-card ${p.hidden && !p.submission ? 'is-hidden' : ''}">
       <div class="pc-head"><span class="pc-name">${esc(p.student_name)}</span><span class="pc-time">${esc(String(p.created_at).slice(5, 16))}</span></div>
       ${gallery}
-      ${p.submission ? `<div class="pc-body"><small>${esc(p.sessionTitle)}</small><h3>${esc(p.title)}</h3><span class="badge green">제출 완료</span> <span class="small muted">활동 기록 미연결</span></div>` : ''}
+      ${p.submission ? `<div class="pc-body"><small>${esc(p.sessionTitle)}</small><h3>${esc(p.title)}</h3><span class="badge green">제출 완료</span> <span class="small muted">${({saved:'진로기록 저장 완료',pending:'진로기록 저장 대기',not_requested:'게시판 제출만'})[p.careerStatus] || '진로기록 상태 미확인'}</span></div>` : ''}
       ${p.content ? `<div class="pc-body">${esc(p.content)}</div>` : ''}
       ${forTeacher ? files.filter(f=>String(f.mime).startsWith('audio/')).map(f=>`<label>${esc(f.name)}<audio controls preload="none" src="/api/posts/${p.id}/download/${f.index}?play=1"></audio></label>`).join('') : ''}
       ${fileChip}
@@ -1197,17 +1198,18 @@ function studentMaterialsHtml(materials, code, studentId = '', sessionId = '') {
 }
 
 // 학생: 공유된 파일 열람 (보기 전용 오버레이)
-async function openStudentFile(code, fileId) {
+async function openStudentFile(code, fileId, isCurrent = () => true) {
   let v;
   try { v = await api('GET', `/api/join-board/${code}/file/${fileId}/view`); }
-  catch (e) { if (!e.handled) toast(e.message, true); return; }
+  catch (e) { if (isCurrent() && !e.handled) toast(e.message, true); return; }
+  if (!isCurrent()) return;
   const isImg = /^image\//.test(v.mime || '');
   const overlay = document.createElement('div');
   overlay.className = 'file-viewer';
   overlay.innerHTML = `
     <div class="fv-bar">
-      <span class="fv-name">📎 ${esc(v.name)}</span>
-      <button class="fv-close" type="button">✕ 닫기</button>
+      <span class="fv-name">${esc(v.name)}</span>
+      <button class="fv-close" type="button">닫기</button>
     </div>
     <div class="fv-body">
       ${isImg
@@ -1739,7 +1741,8 @@ route(/^#\/myclass$/, async () => {
       ${b.isOpen && !inbox ? `<div class="cc-code">참여 코드 <b>${esc(b.code)}</b></div>` : ''}
       <div class="cc-stat small muted">🧑‍🎓 제출 ${b.postCount}개${inbox ? '' : ` · 📚 공유 자료 ${b.itemCount}개`} ${rosterBadge(b.roster)}</div>
       <div class="cc-actions">
-        <a class="btn btn-primary btn-sm" href="#/boardview/${b.id}">${icon('monitor')} ${inbox ? '제출물 보기' : '수업 열기'}</a>
+        ${inbox || b.shared ? '' : `<a class="btn btn-primary btn-sm" href="#/teach/${b.id}">수업 열기</a>`}
+        <a class="btn btn-soft btn-sm" href="#/boardview/${b.id}">${inbox || b.shared ? '제출물 보기' : '제출물·설정'}</a>
         ${inbox ? (CLASS_ID_UI.test(String(b.classInfo.classId || '')) ? `<a class="btn btn-ghost btn-sm" href="#/class/${esc(b.classInfo.classId)}">반 화면</a>` : '') : `<a class="btn btn-ghost btn-sm" href="#/program/${b.programId}">프로그램</a>
         ${b.shared ? '' : `<button class="btn btn-ghost btn-sm" data-edit-board="${b.id}" title="수업 이름·학교·학년·반 고치기">${icon('edit')} 수업 정보 수정</button>
         <button class="btn btn-ghost btn-sm cc-del" data-del-board="${b.id}" data-title="${esc(b.title)}" title="수업 삭제" aria-label="수업 삭제: ${esc(b.title)}">${icon('trash')}</button>`}`}
@@ -1773,7 +1776,8 @@ route(/^#\/myclass$/, async () => {
           </div>
         </div>
         <div class="mcg-actions">
-          <a class="btn btn-primary btn-sm" href="#/boardview/${b.id}">${icon('monitor')} 수업 열기<span class="mcg-sr"> — ${esc(where ? `${where} ${b.programTitle}` : b.title)}</span></a>
+          ${b.shared ? '' : `<a class="btn btn-primary btn-sm" href="#/teach/${b.id}">수업 열기</a>`}
+          <a class="btn btn-soft btn-sm" href="#/boardview/${b.id}">${b.shared ? '제출물 보기' : '제출물·설정'}<span class="mcg-sr"> — ${esc(where ? `${where} ${b.programTitle}` : b.title)}</span></a>
           <a class="btn btn-ghost btn-sm" href="#/program/${b.programId}">프로그램<span class="mcg-sr"> — ${esc(b.programTitle)}</span></a>
           ${b.shared ? '' : `${attach}${edit}
           <button type="button" class="btn btn-ghost btn-sm cc-del" data-del-board="${b.id}" data-title="${esc(b.title)}" title="수업 삭제" aria-label="수업 삭제: ${esc(b.title)}">${icon('trash')}</button>`}
@@ -2291,7 +2295,8 @@ route(/^#\/class\/([0-9a-f]{12})$/, async (id) => {
           </div>
         </div>
         <div class="mcg-actions">
-          <a class="btn btn-primary btn-sm" href="#/boardview/${b.id}">${icon('monitor')} 수업 열기<span class="mcg-sr"> — ${esc(b.programTitle || b.title)}</span></a>
+          ${b.shared ? '' : `<a class="btn btn-primary btn-sm" href="#/teach/${b.id}">수업 열기</a>`}
+          <a class="btn btn-soft btn-sm" href="#/boardview/${b.id}">${b.shared ? '제출물 보기' : '제출물·설정'}<span class="mcg-sr"> — ${esc(b.programTitle || b.title)}</span></a>
         </div>
       </li>`;
   const toolRow = (t) => {
@@ -2685,6 +2690,7 @@ route(/^#\/boardview\/(\d+)$/, async (id) => {
         <div class="desc">${inbox ? '반 제출함 — 아이들이 반 코드로 들어와 올린 활동지·사진이에요. 과정을 열지 않아도 돼요.' : esc(data.program.title)} · 게시물 ${data.posts.length}개 ${b.isOpen ? '· 마감하면 학생 제출·열람이 즉시 중단됩니다' : '· 결과물은 계속 보관됩니다'}</div>
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${data.manageable && !inbox ? `<a class="btn btn-primary" href="#/teach/${id}">수업 진행</a>` : ''}
         ${boardClassActionHtml(b, data.manageable)}
         ${canSee && data.hasFiles ? `<button class="btn btn-soft btn-sm" id="board-print">${icon('fileText')} 사진 모아 인쇄</button>` : ''}
         ${canSee && data.hasFiles ? `<button class="btn btn-soft btn-sm" id="board-dlall">${icon('download')} 전체 다운로드</button>` : ''}
@@ -2940,7 +2946,7 @@ async function loadShareCard(el, boardId) {
     el.querySelectorAll('button,input,select').forEach(control=>control.disabled=true);
     msg.textContent = '저장 중…'; msg.className = 'msg';
     try {
-      const saved = await api('PUT', `/api/boards/${boardId}/items`, { link_ids, file_ids });
+      const saved = await api('PUT', `/api/boards/${boardId}/items`, { link_ids, file_ids, link_urls: Object.fromEntries(d.links.map(l=>[String(l.id),l.url])) });
       const expected = new Set(link_ids).size + new Set(file_ids).size;
       if (saved.count !== expected) {
         msg.textContent = `선택한 ${expected}개 중 ${saved.count}개가 저장됐어요. 자료 목록을 새로고침하고 다시 확인해 주세요.`;
@@ -3345,7 +3351,7 @@ route(/^#\/resources\/(\d+)$/, async (id) => {
   catch { location.hash = '#/manage'; return; }
   const p = data.program;
   const lessons = data.lessons || [];
-  let links = data.links.map((l) => ({ kind: l.kind, label: l.label, url: l.url, lesson_id: l.lesson_id }));
+  let links = data.links.map((l) => ({ id: l.id, kind: l.kind, label: l.label, url: l.url, lesson_id: l.lesson_id }));
 
   const lessonOptions = (selected) => `<option value="">공통</option>${lessons.map((ls, i) =>
     `<option value="${ls.id}" ${Number(selected) === ls.id ? 'selected' : ''}>${lessonLabel(ls, i)}</option>`).join('')}`;
@@ -3506,7 +3512,7 @@ route(/^#\/resources\/(\d+)$/, async (id) => {
       }
       let linkChanged = false;
       links.forEach((l) => { const m = pat.exec(l.label || ''); if (m) { l.lesson_id = byNum[Number(m[1])]; linkChanged = true; } });
-      if (linkChanged) await api('PUT', `/api/programs/${p.id}/links`, { links: links.filter((l) => l.url && l.url.trim()) });
+      if (linkChanged) await api('PUT', `/api/programs/${p.id}/links`, { previous: data.links, links: links.filter((l) => l.url && l.url.trim()) });
       toast(`${sorted.length}개 차시로 자동 구성했습니다. 교사 화면에 차시 탭이 생깁니다.`);
       navigate();
     } catch (err) { toast(err.message, true); }
@@ -3565,7 +3571,8 @@ route(/^#\/resources\/(\d+)$/, async (id) => {
 
   // 링크 편집
   const collectLinks = () => {
-    links = links.map((_, i) => ({
+    links = links.map((link, i) => ({
+      id: link.id,
       kind: document.querySelector(`[data-lk="${i}"]`).value,
       label: document.querySelector(`[data-ll="${i}"]`).value,
       url: document.querySelector(`[data-lu="${i}"]`).value,
@@ -3615,7 +3622,9 @@ route(/^#\/resources\/(\d+)$/, async (id) => {
     const msg = document.getElementById('link-msg');
     try {
       const cleaned = links.filter((l) => l.url.trim());
-      await api('PUT', `/api/programs/${p.id}/links`, { links: cleaned });
+      const saved = await api('PUT', `/api/programs/${p.id}/links`, { links: cleaned, previous: data.links });
+      data.links = saved.links;
+      cleaned.forEach((l,i) => { l.id = saved.links[i].id; });
       toast(`링크 ${cleaned.length}개가 저장되었습니다.`);
       msg.textContent = '';
     } catch (err) { msg.textContent = err.message; msg.className = 'msg err'; }

@@ -23,7 +23,7 @@ function coursePreviewHtml(plan, files, index=0) {
     const a=s.assets[k];const f=files.find(f=>String(f.id)===String(a.fileId));
     if(a.fileId) return `<span>${name}: ${esc(f?.name||'삭제된 파일 — 다시 연결 필요')}</span>`;
     return `<span>${name}: ${a.url?'주소 연결됨':'미등록'}</span>`;
-  }).join('')}</div><p class="small muted">${s.submissions?.enabled?`학생 제출: ${s.submissions.types.map(t=>({photo:'사진',document:'PDF·문서',text:'글'}[t])).join(' · ')} / ${s.submissions.sharing==='class'?'교사 확인 후 우리 반 공개':'선생님만 열람'}`:'학생 제출 받지 않음'}</p><p class="small muted">${s.record.mode==='submission'?`진로기록 설정: ${esc(s.record.process||'설명 미입력')} · 학교 수업에서 저장 연결 필요`:'진로기록 설정 없음'}</p>${s.record.mode==='submission'?`<p class="small">제출 안내: ${esc(s.record.completion||'미입력')}<br>받을 내용: ${esc(s.record.original||'미입력')}</p>`:''}</section>`).join('')}</div>`;
+  }).join('')}</div><p class="small muted">${s.submissions?.enabled?`학생 제출: ${s.submissions.types.map(t=>({photo:'사진',document:'PDF·문서',text:'글'}[t])).join(' · ')} / 본인과 선생님만 열람`:'학생 제출 받지 않음'}</p><p class="small muted">${s.record.mode==='submission'?`진로기록 설정: ${esc(s.record.process||'설명 미입력')} · 학교 수업에서 저장 연결 필요`:'진로기록 설정 없음'}</p>${s.record.mode==='submission'?`<p class="small">제출 안내: ${esc(s.record.completion||'미입력')}<br>받을 내용: ${esc(s.record.original||'미입력')}</p>`:''}</section>`).join('')}</div>`;
 }
 // A course tree displays existing saved/draft data; it does not create files or grant access.
 function courseTreeHtml(variant, files, selected, name) {
@@ -40,17 +40,46 @@ function courseTreeHtml(variant, files, selected, name) {
     return `<li><button type="button" data-lesson="${i}" aria-pressed="${i===selected}" aria-label="${i+1}차시 · ${esc(s.title||'새 차시')}"><span class="ce-lesson-number">${i+1}차시</span><strong data-lesson-title="${i}">${esc(s.title||'새 차시')}</strong></button>${assets?`<ul class="ce-tree-assets" aria-label="${i+1}차시 자료">${assets}</ul>`:''}</li>`;
   }).join('')}</ol></nav>`;
 }
+// Prefill only lesson-bound materials with an unambiguous purpose. Unsure or
+// additional items stay available in the existing picker, never auto-shared.
+function initialCourseSession(lesson,data) {
+  const session=blankCourseSession();
+  if(!lesson)return session;
+  session.title=lesson.title || '';
+  session.sourceLessons=[String(lesson.id)];
+  for(const item of [...(data.links||[]),...(data.files||[])]) {
+    if(String(item.lesson_id)!==String(lesson.id))continue;
+    const label=item.label || item.name || '';
+    const slot=/교안|지도안|교사 자료/.test(label)?'guide'
+      : /교사용|선생님용|수업자료|슬라이드|ppt/i.test(label)?'ppt'
+      : /학생용 활동|학생용 체험|학생 앱|학생 웹앱/.test(label)?'app'
+      : /활동지|학습지|워크시트/.test(label)?'worksheet'
+      : /학생용|학생 활동|학생앱/.test(label)?'app':'';
+    if(!slot || session.assets[slot].url || session.assets[slot].fileId)continue;
+    if(item.url && /^(https:\/\/|\/lessons\/|\/api\/tools\/)/i.test(item.url))session.assets[slot].url=item.url;
+    else if(item.name && item.id)session.assets[slot].fileId=String(item.id);
+  }
+  return session;
+}
+function prepareCoursePlan(plan,p) {
+  plan.curriculum ||= Curriculum.forProgram(p);
+  for(const v of plan.variants)for(const s of v.sessions) {
+    s.submissions ||= {enabled:true,types:['photo','document','text']};
+    s.submissions.sharing='teacher';
+  }
+}
+
 route(/^#\/manage\/(\d+)$/, async id => {
   if(!isAdmin()){location.hash='#/';return;}
-  const [data,saved]=await Promise.all([api('GET',`/api/programs/${id}`),api('GET',`/api/programs/${id}/course-plan`)]);
+  const [raw,saved]=await Promise.all([api('GET',`/api/programs/${id}`),api('GET',`/api/programs/${id}/course-plan`)]);
+  const data=globalThis.LessonBook?.current(raw) || raw;
   let draft=courseDrafts.get(id);
-  const p=draft?.dirty&&draft.info ? draft.info : data.program;
+  const p=draft?.dirty&&draft.info ? draft.info : {...data.program,...saved.info};
   if(!draft || !draft.dirty){
-    const plan=saved.plan||{version:1,appUrl:'',variants:[{id:crypto.randomUUID(),name:'전체 과정',sessions:(data.lessons.length?data.lessons:[null]).map(l=>({...blankCourseSession(),title:l?.title||'',sourceLessons:l?[String(l.id)]:[]}))}]};
-    draft={plan,info:p,revision:saved.revision,dirty:false,selected:0,lesson:0,step:0,alternative:1};courseDrafts.set(id,draft);
+    const plan=saved.plan||{version:1,appUrl:'',variants:[{id:crypto.randomUUID(),name:'전체 과정',sessions:(data.lessons.length?data.lessons:[null]).map(l=>initialCourseSession(l,data))}]};
+    draft={plan,info:p,revision:saved.revision,hasPrevious:saved.hasPrevious,dirty:false,selected:0,lesson:0,step:0,alternative:1};courseDrafts.set(id,draft);
   }
-  draft.plan.curriculum ||= Curriculum.forProgram(p);
-  draft.plan.variants.forEach(v=>v.sessions.forEach(s=>{s.submissions ||= {enabled:true,types:['photo','document','text'],sharing:'teacher'};}));
+  prepareCoursePlan(draft.plan,p);
   let busy=false;
   const changed=()=>{draft.dirty=true;const label=document.getElementById('ce-status');if(label)label.textContent='저장하지 않은 변경사항';};
   const field=(label,value,attrs='')=>`<label>${label}<input value="${esc(value)}" ${attrs}></label>`;
@@ -71,7 +100,7 @@ route(/^#\/manage\/(\d+)$/, async id => {
     <div class="ce-lesson-basics">${field('활동 제목',s.title,`data-session="${i}" data-field="title" placeholder="예: 식물의 특징 관찰하기" maxlength="120"`)}${field('수업 시간 (분)',s.minutes,`type="number" data-session="${i}" data-field="minutes" min="5" max="240"`)}</div>
     <section class="ce-detail-section"><h3>수업 자료</h3><div class="ce-materials">${Object.entries(COURSE_SLOTS).map(([k,name])=>{const a=s.assets[k],f=data.files.find(f=>String(f.id)===String(a.fileId));return `<div class="ce-material"><div><strong>${name}</strong><small>${esc(a.fileId?f?.name||'파일 확인 필요':a.url||'미연결')}</small></div><button type="button" class="ce-asset-button" data-asset="${i}:${k}" aria-label="${name} ${a.fileId||a.url?'변경':'연결'}">${a.fileId||a.url?'변경':'＋ 연결'}</button></div>`;}).join('')}</div></section>
     <section class="ce-detail-section"><label>학생 안내 (선택)<textarea data-session="${i}" data-field="bridge" rows="3" maxlength="2000" placeholder="학생에게 알려줄 내용을 적으세요.">${esc(s.bridge)}</textarea></label>${data.lessons.length?`<details class="ce-source-links"><summary>기존 공통 차시 연결</summary><label>함께 사용할 공통 차시<select multiple data-sources="${i}">${data.lessons.map(l=>`<option value="${l.id}" ${s.sourceLessons.includes(String(l.id))?'selected':''}>${esc(l.title)}</option>`).join('')}</select></label></details>`:''}</section>
-    <details class="ce-more-settings"><summary>제출·기록 설정</summary><section class="ce-detail-section"><h3>학생 제출</h3><label class="ce-check"><input type="checkbox" data-sub-enabled="${i}" ${s.submissions.enabled?'checked':''}>이 차시에서 학생 제출 받기</label><div class="ce-submission-fields" id="ce-submission-fields" ${s.submissions.enabled?'':'hidden'}><div class="ce-checks">${Object.entries({photo:'사진',document:'PDF·문서',text:'글·웹앱 결과 붙여넣기'}).map(([k,n])=>`<label class="ce-check"><input type="checkbox" data-sub-type="${i}:${k}" ${s.submissions.types.includes(k)?'checked':''}>${n}</label>`).join('')}</div><label>게시판 공개 범위<select data-sub-sharing="${i}"><option value="teacher" ${s.submissions.sharing==='teacher'?'selected':''}>선생님만 열람</option><option value="class" ${s.submissions.sharing==='class'?'selected':''}>교사 확인 후 우리 반 공개</option></select></label><p class="ce-note">학생은 활동지를 촬영하거나 결과 파일·글을 제출합니다. 새 제출물은 선생님이 먼저 확인합니다.</p></div></section>
+    <details class="ce-more-settings"><summary>제출·기록 설정</summary><section class="ce-detail-section"><h3>학생 제출</h3><label class="ce-check"><input type="checkbox" data-sub-enabled="${i}" ${s.submissions.enabled?'checked':''}>이 차시에서 학생 제출 받기</label><div class="ce-submission-fields" id="ce-submission-fields" ${s.submissions.enabled?'':'hidden'}><div class="ce-checks">${Object.entries({photo:'사진',document:'PDF·문서',text:'글·웹앱 결과 붙여넣기'}).map(([k,n])=>`<label class="ce-check"><input type="checkbox" data-sub-type="${i}:${k}" ${s.submissions.types.includes(k)?'checked':''}>${n}</label>`).join('')}</div><p class="ce-note">제출한 학생과 담당 선생님만 볼 수 있습니다.</p></div></section>
     <section class="ce-detail-section"><h3>진로기록 설정</h3><label>기록 방법<select data-record="${i}" data-field="mode" ${s.submissions.enabled?'':'disabled'}><option value="none" ${s.record.mode==='none'?'selected':''}>게시판 제출만 · 진로기록 설정 없음</option><option value="submission" ${s.record.mode==='submission'?'selected':''}>Hub 학생 제출의 진로기록 설정</option></select></label><p id="ce-record-hint" class="muted">${s.submissions.enabled?'학교와 학생 계정을 연결한 수업에서, 이 차시의 실제 제출물을 기록합니다.':'학생 제출을 켜면 진로기록을 설계할 수 있습니다.'}</p><div class="ce-record-fields" id="ce-record-fields" ${s.record.mode==='submission'?'':'hidden'}>${field('학생 제출 안내',s.record.completion,`data-record="${i}" data-field="completion" placeholder="예: 식물 관찰 내용과 활동지를 제출하세요." maxlength="500"`)}${field('받을 학생 결과물',s.record.original,`data-record="${i}" data-field="original" placeholder="예: 식물 이름, 관찰 특징, 활동지 사진" maxlength="1000"`)}${field('기록에 남길 한 줄 활동 설명',s.record.process,`data-record="${i}" data-field="process" placeholder="예: 식물을 관찰하고 특징을 기록함" maxlength="300"`)}<div class="ce-record-example"><span>활동 설명 미리보기</span><p id="ce-record-example">${esc(s.record.process||'한 줄 활동 설명을 입력하세요.')}</p><small>학생의 글·첨부파일과 함께 남길 활동 설명입니다. 내 수업에서 학교를 지정하고 기록 저장을 켜면 실제 제출 시 저장합니다.</small></div></div><p class="ce-note">Hub 게시판에 제출한 사진·문서·글을 기록합니다. 외부 웹앱의 결과는 학생이 결과물로 제출하며, 앱을 열기만 해서는 기록되지 않습니다.</p></section></details></div></div>`;
   }
   function draw(){
@@ -87,7 +116,7 @@ route(/^#\/manage\/(\d+)$/, async id => {
     <section class="ce-stage-heading" id="ce-step-1" ${draft.step===1?'':'hidden'}><p class="ce-kicker">02 · 차시·자료</p><h2>교재와 차시를 연결하세요.</h2><p class="muted">차시를 누르면 자료를 열거나 바꿀 수 있어요.</p></section>
     <section class="ce-stage-heading" id="ce-step-2" ${draft.step===2?'':'hidden'}><p class="ce-kicker">03 · 수업 구성 만들기</p><h2>필요한 차시를 골라 수업에 맞추세요.</h2><p class="muted">1차시 단독 수업부터 3·5·10차시까지 자유롭게 만듭니다. 복사한 자료와 안내를 수정해도 원본 구성은 유지됩니다.</p><div class="ce-variants" aria-label="운영 구성">${plan.variants.slice(1).map((x,j)=>`<button type="button" data-variant="${j+1}" aria-pressed="${draft.selected===j+1}"><strong data-variant-name="${j+1}">${esc(x.name)}</strong><small>${x.sessions.length}차시</small></button>`).join('')}<button type="button" id="ce-add-variant">＋ 구성 추가</button></div>${plan.variants.length===1?'<div class="ce-empty"><h3>원본 과정만으로도 수업할 수 있어요.</h3><p>짧은 과정이 필요하면 ‘구성 추가’에서 차시를 고르세요. 원본만 사용할 때는 다음으로 넘어가세요.</p></div>':''}</section>
     <section id="ce-lesson-workspace" ${editable?'':'hidden'}><div class="ce-workspace-tools"><div class="ce-panel-heading">${field(draft.selected===0?'원본 구성 이름':'수업 구성 이름',v.name,'id="ce-variant-name" maxlength="80"')}<button type="button" class="btn btn-ghost btn-sm" id="ce-delete-variant" ${draft.selected===0?'disabled hidden':''}>구성 삭제</button></div><div class="ce-toolbar"><button type="button" class="btn btn-primary btn-sm" id="ce-web-course">웹교재 가져오기</button><button type="button" class="btn btn-soft btn-sm" id="ce-outline">차시 붙여넣기</button><button type="button" class="btn btn-soft btn-sm" id="ce-bulk-files">자료 업로드</button><a class="ce-library-link" href="#/resources/${id}">공통 자료 관리</a></div></div>${lessonEditor(v)}</section>
-    <section class="ce-section ce-review" id="ce-step-3" ${draft.step===3?'':'hidden'}><p class="ce-kicker">04 · 미리보기·공개</p><h2>교사가 사용할 수업 구성을 확인하세요.</h2><label>미리 볼 구성<select id="ce-review-variant">${plan.variants.map((x,i)=>`<option value="${i}" ${i===draft.selected?'selected':''}>${esc(x.name)} · ${x.sessions.length}차시${i===0?' (원본)':''}</option>`).join('')}</select></label><div class="ce-review-preview">${coursePreviewHtml(plan,data.files,draft.selected)}</div><p class="ce-note">등록한 자료와 제출·기록 설정을 확인하세요. 교사는 내 수업에서 학교를 지정하고 진로기록 저장을 켭니다. 학생이 제출한 뒤 저장 완료 여부를 확인할 수 있습니다.</p><div class="ce-actions"><button type="button" class="btn btn-soft" id="ce-preview">크게 미리보기</button><button type="button" class="btn btn-ghost" id="ce-save">임시 저장</button><button type="button" class="btn btn-primary" id="ce-publish">자료 확인 후 공개</button></div></section>
+    <section class="ce-section ce-review" id="ce-step-3" ${draft.step===3?'':'hidden'}><p class="ce-kicker">04 · 미리보기·공개</p><h2>교사가 사용할 수업 구성을 확인하세요.</h2><label>미리 볼 구성<select id="ce-review-variant">${plan.variants.map((x,i)=>`<option value="${i}" ${i===draft.selected?'selected':''}>${esc(x.name)} · ${x.sessions.length}차시${i===0?' (원본)':''}</option>`).join('')}</select></label><div class="ce-review-preview">${coursePreviewHtml(plan,data.files,draft.selected)}</div><p class="ce-note">등록한 자료와 제출·기록 설정을 확인하세요. 교사는 내 수업에서 학교를 지정하고 진로기록 저장을 켭니다. 학생이 제출한 뒤 저장 완료 여부를 확인할 수 있습니다.</p><div class="ce-actions">${draft.hasPrevious?'<button type="button" class="btn btn-ghost" id="ce-restore">이전 공개본 불러오기</button>':''}<button type="button" class="btn btn-soft" id="ce-preview">크게 미리보기</button><button type="button" class="btn btn-ghost" id="ce-save">임시 저장</button><button type="button" class="btn btn-primary" id="ce-publish">자료 확인 후 공개</button></div></section>
     <div class="ce-step-footer"><p id="ce-message" role="status" aria-live="polite"></p><div class="ce-step-actions"><button type="button" class="btn btn-ghost" id="ce-previous" ${draft.step===0?'disabled':''}>이전</button><button type="button" class="btn btn-soft" id="ce-quick-save">임시 저장</button><button type="button" class="btn btn-primary" id="ce-next" ${draft.step===3?'disabled':''}>${draft.step===2?'미리보기':'다음'}</button></div></div></div></div>`);
     bind();
   }
@@ -105,6 +134,20 @@ route(/^#\/manage\/(\d+)$/, async id => {
     root.querySelector('#ce-previous').onclick=()=>showStep(Math.max(0,draft.step-1));
     root.querySelector('#ce-next').onclick=()=>showStep(Math.min(3,draft.step+1));
     root.querySelector('#ce-quick-save').onclick=()=>save(false);
+    const restore=root.querySelector('#ce-restore');
+    if(restore)restore.onclick=async()=>{
+      if(busy || !confirm('편집 중인 내용을 이전 공개본으로 바꿉니다. 다시 공개하기 전까지 수업에는 반영되지 않습니다. 불러올까요?'))return;
+      busy=true;restore.disabled=true;
+      try {
+        const old=await api('GET',`/api/programs/${id}/course-plan?previous=1`);
+        if(!old.plan)throw new Error('이전 공개본이 없습니다.');
+        if(!root.isConnected)return;
+        if(old.info)Object.assign(p,old.info);
+        prepareCoursePlan(old.plan,p);
+        Object.assign(draft,{plan:old.plan,lesson:0,selected:0,alternative:1,step:3,dirty:true});
+        draw();document.getElementById('ce-message').textContent='이전 공개본을 불러왔습니다. 자료 연결을 확인한 뒤 공개하세요.';
+      } catch(e){toast(e.message,true);} finally{busy=false;restore.disabled=false;}
+    };
     root.querySelectorAll('[data-variant]').forEach(b=>b.onclick=()=>{draft.selected=Number(b.dataset.variant);draft.alternative=draft.selected;draft.lesson=0;draw();});
     const focusLesson=()=>document.querySelector('[data-session][data-field="title"]')?.focus();
     const selectLesson=index=>{if(!draft.plan.variants[draft.selected].sessions[index])return;draft.lesson=index;draw();focusLesson();};
@@ -144,7 +187,6 @@ route(/^#\/manage\/(\d+)$/, async id => {
     root.querySelectorAll('[data-session]').forEach(el=>el.oninput=e=>{const i=Number(el.dataset.session);v.sessions[i][el.dataset.field]=el.dataset.field==='minutes'?Number(e.target.value):e.target.value;changed();refreshSummary(i);});
     root.querySelectorAll('[data-sources]').forEach(el=>el.onchange=()=>{v.sessions[Number(el.dataset.sources)].sourceLessons=Array.from(el.selectedOptions,o=>o.value);changed();});
     root.querySelectorAll('[data-sub-enabled]').forEach(el=>el.onchange=()=>{const i=Number(el.dataset.subEnabled),s=v.sessions[i];s.submissions.enabled=el.checked;if(!el.checked)s.record.mode='none';root.querySelector('#ce-submission-fields').hidden=!el.checked;root.querySelector('#ce-record-fields').hidden=s.record.mode!=='submission';const mode=root.querySelector(`[data-record="${i}"][data-field="mode"]`);mode.disabled=!el.checked;mode.value=s.record.mode;root.querySelector('#ce-record-hint').textContent=el.checked?'학교와 학생 계정을 연결한 수업에서, 이 차시의 실제 제출물을 기록합니다.':'학생 제출을 켜면 진로기록을 설계할 수 있습니다.';changed();refreshSummary(i);});
-    root.querySelectorAll('[data-sub-sharing]').forEach(el=>el.onchange=()=>{v.sessions[Number(el.dataset.subSharing)].submissions.sharing=el.value;changed();});
     root.querySelectorAll('[data-sub-type]').forEach(el=>el.onchange=()=>{const [i,k]=el.dataset.subType.split(':'),s=v.sessions[Number(i)].submissions;if(!el.checked&&s.types.length===1&&s.types.includes(k)){el.checked=true;toast('제출 형식은 하나 이상 선택하세요.',true);return;}s.types=el.checked?[...new Set([...s.types,k])]:s.types.filter(t=>t!==k);changed();});
     root.querySelectorAll('[data-record]').forEach(el=>el.oninput=e=>{const i=Number(el.dataset.record),s=v.sessions[i];s.record[el.dataset.field]=e.target.value;if(el.dataset.field==='mode')root.querySelector('#ce-record-fields').hidden=s.record.mode!=='submission';if(el.dataset.field==='process')root.querySelector('#ce-record-example').textContent=s.record.process||'한 줄 활동 설명을 입력하세요.';changed();refreshSummary(i);});
     root.querySelectorAll('[data-move]').forEach(b=>b.onclick=()=>{const i=Number(b.dataset.move),j=i+Number(b.dataset.direction);if(j<0||j>=v.sessions.length)return;[v.sessions[i],v.sessions[j]]=[v.sessions[j],v.sessions[i]];draft.lesson=j;changed();draw();focusLesson();});
@@ -201,10 +243,10 @@ route(/^#\/manage\/(\d+)$/, async id => {
     busy=true;document.querySelectorAll('.course-editor button,.course-editor input,.course-editor select,.course-editor textarea').forEach(b=>b.disabled=true);
     msg.textContent='저장 중…';
     try{
-      const r=await api('PUT',`/api/programs/${id}/course-plan`,{revision:draft.revision,plan:draft.plan,publish});
-      draft.revision=r.revision;draft.plan=r.plan;
-      await api('PATCH',`/api/programs/${id}`,{title:p.title,description:p.description,...(publish?{published:true}:{})});
-      draft.dirty=false;draw();document.getElementById('ce-message').textContent=publish?'수업 구성과 자료가 공개되었습니다. 학생 입장·기록 연동은 별도 확인이 필요합니다.':'수업 구성을 저장했습니다. 다른 기기에서도 이어서 편집할 수 있습니다.';
+      const info={title:p.title,description:p.description||''};
+      const r=await api('PUT',`/api/programs/${id}/course-plan`,{revision:draft.revision,plan:draft.plan,publish,info});
+      draft.revision=r.revision;draft.plan=r.plan;draft.hasPrevious=r.hasPrevious;
+      draft.dirty=false;draw();document.getElementById('ce-message').textContent=publish?'수업 구성과 자료가 공개되었습니다. 학생 입장·기록 연동은 별도 확인이 필요합니다.':'초안을 저장했습니다. 기존 공개본과 진행 중인 반은 그대로 유지됩니다.';
     }catch(e){draw();document.getElementById('ce-message').textContent=e.message;}finally{busy=false;}
   }
   function pickAsset(index,slot){

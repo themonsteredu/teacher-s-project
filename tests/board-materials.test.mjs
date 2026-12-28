@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const source = readFileSync(new URL('../lib/api.js', import.meta.url), 'utf8');
 async function save({ links = [], files = [], body, user = { id: 1, role: 'teacher' } }) {
   const inserts = [];
-  let deletes = 0;
+  let deletes = 0, inTransaction = false, locked = false;
   const module = { exports: {} };
   const dependencies = {
     'node:crypto': require('node:crypto'),
@@ -17,8 +17,19 @@ async function save({ links = [], files = [], body, user = { id: 1, role: 'teach
     './db': {
       TS: column => column, ready: async () => {}, getSettings: async () => ({ site_open: true }),
       one: async (sql) => sql === 'SELECT value FROM settings WHERE key=$1' ? null : ({ id: 16, program_id: 11, created_by: 1 }),
+      transaction: async fn => {
+        inTransaction = true;
+        try { return await fn(dependencies['./db']); } finally { inTransaction = false; }
+      },
       q: async (sql, args) => {
-        if (sql.startsWith('SELECT id FROM program_links')) return links.map(id => ({ id }));
+        assert.ok(inTransaction);
+        if (sql.startsWith('SELECT pg_advisory_xact_lock')) {
+          assert.equal(args[0],'program-links:11');
+          locked = true;
+          return [];
+        }
+        assert.ok(locked);
+        if (sql.startsWith('SELECT id,url FROM program_links')) return links.map(id => ({ id, url:'https://example.org/'+id }));
         if (sql.startsWith('SELECT id FROM program_files')) return files.map(id => ({ id }));
         if (sql.startsWith('DELETE')) { deletes++; return []; }
         if (sql.startsWith('INSERT')) { inserts.push({ type: sql.includes("'link'") ? 'link' : 'file', id: args[1] }); return []; }
@@ -56,6 +67,15 @@ test('empty selection clears sharing', async () => {
   const r = await save({ body: { link_ids: [], file_ids: [] } });
   assert.equal(r.result.count, 0);
   assert.equal(r.deletes, 1);
+});
+test('a changed link must be reviewed before replacing the original board selection',async()=>{
+  const body={link_ids:['27'],link_urls:{27:'https://example.org/old'}};
+  const stale=await save({links:[27],body});
+  assert.equal(stale.status,409);
+  assert.equal(stale.deletes,0);
+  assert.deepEqual(stale.inserts,[]);
+  body.link_urls[27]='https://example.org/27';
+  assert.equal((await save({links:[27],body})).result.count,1);
 });
 test('another teacher cannot replace sharing', async () => {
   const r = await save({ user: { id: 2, role: 'teacher' }, body: { link_ids: [27] } });

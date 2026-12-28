@@ -15,11 +15,13 @@ const APP = { id: 8, title: '붓 웹앱', description: '', mime: 'text/html', si
 
 function harness({ userId = 2, role = 'admin', loggedIn = true, tools = [SITE, APP], shared = [], boardOpen = true, siteOpen = true, studentGate = null } = {}) {
   const calls = { sql: [], inserts: [], updates: [], deletes: [], removed: [], logs: [] };
+  const links = [];
   const byId = new Map(tools.map((t) => [String(t.id), t]));
   const module = { exports: {} };
   const realBoard = require('../lib/student-board');
   const deps = {
     'node:crypto': require('node:crypto'), './password': {}, './cookies': { parseCookies: () => ({}) },
+    './course-plan': require('../lib/course-plan'),
     './worksheet-headers': require('../lib/worksheet-headers'),
     // 학생 입장 확인만 바꿔 끼운다. 실제 서비스는 DB·학생 계정을 부르므로 여기서는 결과만 흉내 낸다.
     './student-board': { ...realBoard, createService: () => ({ authorizeAccess: async () => { if (studentGate) throw studentGate; return {}; } }) },
@@ -30,6 +32,7 @@ function harness({ userId = 2, role = 'admin', loggedIn = true, tools = [SITE, A
       createSignedDownload: async (p) => `https://storage.test/signed/${p}`,
     },
     './db': {
+      transaction: (work) => work(deps['./db']),
       TS: (c) => c, ready: async () => {}, getSettings: async () => ({ site_open: siteOpen }),
       log: async (u, a, d) => calls.logs.push(`${a} ${d}`),
       one: async (sql, params) => {
@@ -47,6 +50,8 @@ function harness({ userId = 2, role = 'admin', loggedIn = true, tools = [SITE, A
       },
       q: async (sql, params) => {
         calls.sql.push(sql);
+        if (sql.startsWith('SELECT id,lesson_id,position,kind,label,url FROM program_links')) return links;
+        if (sql.startsWith('INSERT INTO program_links')) links.push(...JSON.parse(params[1]).map((l,i)=>({...l,id:i+1})));
         if (sql.includes('FROM tools t LEFT JOIN users')) return tools.map((t) => ({ ...t, mine: String(t.created_by) === String(params[0]) }));
         if (sql.startsWith('UPDATE tools')) calls.updates.push({ sql, params });
         if (sql.startsWith('DELETE FROM tools')) calls.deletes.push(params);
