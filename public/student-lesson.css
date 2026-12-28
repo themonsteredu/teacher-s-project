@@ -1,0 +1,137 @@
+/* Student book. Keep the teacher settings controls and the login page isolated. */
+.student-class.sc-lesson-book {
+  --sc-teal:#16472a;
+  --sc-ink:#1b211c;
+  --sc-muted:#4b5850;
+  --sc-line:#d6dcd6;
+  --sc-paper:#fff;
+  --sc-hover:#f2f6f2;
+  --sc-gap:clamp(16px,4.5vw,60px);
+  display:block; min-height:100vh; min-height:100dvh;
+  padding-inline:var(--sc-gap); background:var(--sc-paper);
+  font:400 17px/1.6 CourseDream,"S-Core Dream","Apple SD Gothic Neo","Malgun Gothic",sans-serif;
+  letter-spacing:-.025em; color:var(--sc-ink); word-break:keep-all; overflow-wrap:anywhere;
+}
+.sc-lesson-book :is(button,a,select,input,textarea) {letter-spacing:inherit;}
+.sc-lesson-book :is(button,select) {min-height:44px;}
+.sc-lesson-book :is(button,a,select,input,textarea):focus-visible {outline:3px solid var(--sc-teal); outline-offset:3px;}
+.sc-lesson-book .sc-masthead {
+  display:flex; flex-wrap:wrap; gap:0 clamp(24px,5vw,72px); align-items:center;
+  max-width:1440px; margin:auto; padding:10px 0; border-bottom:1px solid var(--sc-line);
+}
+.sc-lesson-book .sc-wordmark {font-size:clamp(23px,2.5vw,31px); font-weight:700; color:var(--sc-teal); letter-spacing:-.07em;}
+.sc-lesson-book .sc-masthead nav,.sc-lesson-book .sc-tabs {display:flex; gap:clamp(14px,3vw,38px); flex-wrap:wrap;}
+.sc-lesson-book .sc-masthead button,.sc-lesson-book .sc-tabs button,.sc-lesson-book #sc-refresh {
+  background:none; border:0; border-bottom:2px solid transparent; border-radius:0;
+  color:var(--sc-muted); padding:9px 0; font-size:inherit;
+}
+.sc-lesson-book nav button[aria-pressed="true"] {color:var(--sc-teal); border-color:currentColor; font-weight:700;}
+.sc-lesson-book .sc-account {
+  margin-left:auto; display:flex; flex-wrap:wrap; align-items:center;
+  gap:0 22px; font-size:14px;
+}
+.sc-lesson-book .sc-account a,.sc-lesson-book .sc-classback {color:var(--sc-teal); padding:10px 0; display:inline-block; font-size:15px;}
+.sc-lesson-book .sc-classback {border:0; border-radius:0;}
+.sc-lesson-book #sc-refresh {font-size:15px; text-decoration:underline; text-underline-offset:5px;}
+.sc-lesson-book .sc-main {width:100%; max-width:1120px; margin:auto; padding-block:clamp(24px,4vw,54px) 58px;}
+.sc-lesson-book .sc-focused {max-width:960px;}
+.sc-lesson-book .sc-context,.sc-lesson-book .sc-headline {
+  display:flex; align-items:center; justify-content:space-between;
+  flex-wrap:wrap; gap:8px 22px;
+}
+.sc-lesson-book .sc-context {color:var(--sc-teal);font-size:16px;}
+.sc-lesson-book .sc-context span {font-weight:700;}
+.sc-lesson-book .sc-headline {margin:10px 0 24px;}
+.sc-lesson-book h1 {
+  flex:1 1 320px; min-width:0; margin:0; color:var(--sc-ink); line-height:1.42;
+  font-size:clamp(26px,3.5vw,42px); letter-spacing:-.055em; white-space:pre-line; text-wrap:balance;
+}
+.sc-lesson-book .sc-focused h1 {font-size:clamp(28px,4vw,48px);}
+.sc-lesson-book #sc-list {
+  width:min(100%,320px); padding:10px; font:inherit; font-size:16px;
+  border:1px solid var(--sc-line); border-radius:2px; background:var(--sc-paper); color:var(--sc-ink);
+}
+.sc-lesson-book .sc-note,.sc-lesson-book #sc-sync:not(:empty) {margin:0 0 22px; color:var(--sc-muted); font-size:18px; white-space:pre-line;}
+.sc-lesson-book .sc-tabs {border-bottom:1px solid var(--sc-line);}
+.sc-lesson-book .sc-body {padding:22px 0 0;}
+.sc-lesson-book .sc-panel {padding:0; border:0; border-radius:0; min-height:0;}
+.sc-lesson-book .sc-app-links {display:block; margin:0 0 28px; border-top:3px solid var(--sc-teal);}
+.sc-lesson-book .sc-app-links .sc-resource {
+  display:flex; gap:16px; align-items:center; justify-content:space-between; width:100%;
+  padding:21px 4px; border:0; border-bottom:1px solid var(--sc-line); text-align:left;
+  border-radius:0; background:var(--sc-paper); color:var(--sc-ink);
+  font-size:clamp(18px,2.1vw,25px); text-decoration:none;
+}
+.sc-lesson-book .sc-resource strong {min-width:0; overflow-wrap:anywhere;}
+.sc-lesson-book .sc-resource span {white-space:nowrap; color:var(--sc-teal); font-weight:700; font-size:.9em;}
+.sc-lesson-book .sc-app-links .sc-resource:hover,.sc-lesson-book .sc-add:hover {background:var(--sc-hover);}
+.sc-lesson-book .mat-video {border:0; border-radius:0; margin:18px auto; max-width:780px;}
+.sc-lesson-book .sc-record-note {margin:28px 0 0; color:var(--sc-muted); font-size:15px;}
+.sc-lesson-book .btn,.sc-lesson-book .sc-submit,.sc-lesson-book .sc-upload-actions button,.sc-lesson-book .sc-add {
+  border-radius:3px; box-shadow:none; font-weight:700; justify-content:center;
+  font-size:16px; min-height:50px; padding:12px 18px;
+}
+.sc-lesson-book .sc-submit,.sc-lesson-book .btn-primary {background:var(--sc-teal); color:#fff; font-size:18px;}
+.sc-lesson-book .sc-submit:enabled:hover,.sc-lesson-book .btn-primary:enabled:hover {background:#0d331e;}
+.sc-lesson-book .sc-board-layout {gap:clamp(22px,4vw,58px); grid-template-columns:minmax(0,1fr) minmax(300px,38%);}
+.sc-lesson-book .sc-board-layout.without-composer {grid-template-columns:1fr;}
+.sc-lesson-book .sc-board-layout .sc-compose {position:static;}
+.sc-lesson-book .sc-focused .sc-compose {max-width:720px; border-top:3px solid var(--sc-teal); padding-top:18px;}
+.sc-lesson-book .sc-panel h2 {font-size:20px; line-height:1.5;}
+.sc-lesson-book .sc-compose label,.sc-lesson-book .sc-compose input:not([type=file]),.sc-lesson-book .sc-compose textarea {
+  min-width:0; font-size:17px; border-radius:2px;
+}
+.sc-lesson-book .sc-selected {border-radius:2px; gap:8px;}
+.sc-lesson-book .sc-selected span,.sc-lesson-book .sc-selected button {font-size:15px; min-width:0;}
+.sc-lesson-book .sc-upload-actions {grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr));}
+.sc-lesson-book .sc-upload-actions button {padding-inline:8px;}
+.sc-lesson-book .sc-visibility,.sc-lesson-book .sc-help,.sc-lesson-book .sc-privacy,.sc-lesson-book .sc-empty {
+  display:block; border-radius:0; background:none; padding:0; margin:12px 0;
+  text-align:left; color:var(--sc-muted); line-height:1.65; font-size:15px;
+}
+.sc-lesson-book #sc-message {color:var(--sc-teal); font-weight:700; font-size:17px;}
+.sc-lesson-book .sc-grid {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr)); gap:20px;
+}
+.sc-lesson-book .sc-post {border:0; border-top:2px solid var(--sc-teal); border-radius:0; min-width:0;}
+.sc-lesson-book .sc-post-top,.sc-lesson-book .sc-post-copy {padding-inline:0;}
+.sc-lesson-book .sc-post-top {font-size:16px;}
+.sc-lesson-book .sc-avatar,.sc-lesson-book .sc-pill {display:none;}
+.sc-lesson-book .sc-record-status,.sc-lesson-book .sc-add {background:var(--sc-hover); color:var(--sc-teal); border-radius:2px;}
+.sc-lesson-book .sc-post footer,.sc-lesson-book .sc-records small,.sc-lesson-book .sc-post-copy small {font-size:14px; color:var(--sc-muted);}
+.sc-lesson-book .sc-post-copy p,.sc-lesson-book .sc-records p,.sc-lesson-book .sc-records summary {font-size:16px; color:var(--sc-ink);}
+.sc-lesson-book .sc-file-link {font-size:15px!important; color:var(--sc-teal);}
+.sc-lesson-book .sc-photo {border-radius:0;}
+.sc-lesson-book .sc-photo:only-child img {object-fit:contain; max-height:380px;}
+
+@media(max-width:850px) {
+  .sc-lesson-book .sc-masthead {gap:6px 20px;}
+  .sc-lesson-book .sc-masthead nav {order:3; width:100%; justify-content:flex-start;}
+  .sc-lesson-book .sc-board-layout {grid-template-columns:minmax(0,1fr);}
+  .sc-lesson-book .sc-board-layout .sc-compose {grid-row:1;}
+  .sc-lesson-book .sc-main {padding-top:18px;}
+}
+@media(max-width:540px) {
+  .student-class.sc-lesson-book {font-size:16px;}
+  .sc-lesson-book .sc-masthead {padding-bottom:0; row-gap:0;}
+  .sc-lesson-book .sc-account {font-size:13px; gap:0 12px;}
+  .sc-lesson-book .sc-account a {font-size:13px;}
+  .sc-lesson-book .sc-masthead nav,.sc-lesson-book .sc-tabs {justify-content:space-between; gap:0 7px; font-size:15px;}
+  .sc-lesson-book .sc-context {font-size:15px; row-gap:0;}
+  .sc-lesson-book .sc-context span {flex:1 1 158px;}
+  .sc-lesson-book .sc-body {padding-top:18px;}
+  .sc-lesson-book .sc-headline {margin-bottom:15px;}
+  .sc-lesson-book .sc-submit,.sc-lesson-book .btn-primary {width:100%;}
+  .sc-lesson-book .sc-app-links .sc-resource {padding:17px 2px;}
+  .sc-lesson-book .sc-activity .sc-note {font-size:17px;}
+}
+
+.sc-lesson-book .sc-short {display:none;}
+.sc-lesson-book .sc-masthead nav a {
+  color:var(--sc-muted); display:inline-flex; align-items:center;
+  min-height:44px; border-bottom:2px solid transparent;
+}
+@media(max-width:600px) {
+  .sc-lesson-book .sc-wide {display:none;}
+  .sc-lesson-book .sc-short {display:inline;}
+}

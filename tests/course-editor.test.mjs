@@ -39,11 +39,11 @@ function parse(html){
     const node=element(tag,attrs);stack.at(-1).children.push(node);if(!['input','br','hr','img','meta','link'].includes(tag))stack.push(node);
   }return root.children;
 }
-function ui({lessons=[{id:1,title:'원본 활동'}],initialPlan=null,files=[]}={}){
+function ui({lessons=[{id:1,title:'원본 활동'}],initialPlan=null,files=[],links=[]}={}){
   let html='',saved={revision:initialPlan?'initial':null,plan:initialPlan},fail=false,root=element(),modal=null;const routes=[],calls=[],toasts=[],views=[];
   const program={id:71,title:'수업 제목',description:'소개',grade:'초5'};
   const node=selector=>{const found=root.querySelector(selector);assert.ok(found,`rendered control ${selector}`);return found;};
-  const ctx={Map,Object,Array,String,Number,URL,crypto:{randomUUID},window:{addEventListener(){}},location:{hash:'#/manage/71'},GRADES:['초5'],isAdmin:()=>true,esc:s=>String(s??'').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;'),route:(pattern,fn)=>routes.push({pattern,fn}),confirm:()=>true,toast:(...args)=>toasts.push(args),document:{getElementById:id=>root.querySelector('#'+id),querySelector:s=>s==='.course-editor'?root:root.querySelector(s),querySelectorAll:s=>root.querySelectorAll(s)},shell:(title,content)=>{html=content;root=element();root.innerHTML=content;},openModal:content=>{modal=element();modal.innerHTML=content;return modal;},openFileViewer:id=>views.push(['file',id]),openSlidePresent:(url,name)=>views.push(['slide',url,name]),api:async(method,path,body)=>{calls.push({method,path,body});if(path.endsWith('/course-plan')){if(method==='PUT'){if(fail)throw new Error('검증용 네트워크 오류');saved={revision:randomUUID(),plan:structuredClone(body.plan)};}return structuredClone(saved);}if(method==='PATCH')Object.assign(program,body);return{program:{...program},lessons,files,links:[]};}};
+  const ctx={Map,Object,Array,String,Number,URL,crypto:{randomUUID},window:{addEventListener(){}},location:{hash:'#/manage/71'},GRADES:['초5'],isAdmin:()=>true,esc:s=>String(s??'').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;'),route:(pattern,fn)=>routes.push({pattern,fn}),confirm:()=>true,toast:(...args)=>toasts.push(args),document:{getElementById:id=>root.querySelector('#'+id),querySelector:s=>s==='.course-editor'?root:root.querySelector(s),querySelectorAll:s=>root.querySelectorAll(s)},shell:(title,content)=>{html=content;root=element();root.innerHTML=content;},openModal:content=>{modal=element();modal.innerHTML=content;return modal;},openFileViewer:id=>views.push(['file',id]),openSlidePresent:(url,name)=>views.push(['slide',url,name]),api:async(method,path,body)=>{calls.push({method,path,body});if(path.endsWith('/course-plan')){if(method==='PUT'){if(fail)throw new Error('검증용 네트워크 오류');saved={revision:randomUUID(),plan:structuredClone(body.plan)};}return structuredClone(saved);}if(method==='PATCH')Object.assign(program,body);return{program:{...program},lessons,files,links};}};
   vm.createContext(ctx);vm.runInContext(curriculum,ctx);vm.runInContext(authoring,ctx);vm.runInContext(source,ctx);
   return{open:()=>routes[0].fn('71'),node,all:s=>root.querySelectorAll(s),get html(){return html;},get saved(){return saved;},get modal(){return modal;},calls,toasts,views,fail(value=true){fail=value;},click(s){const n=node(s);assert.equal(n.disabled,false,`${s} must be enabled`);assert.equal(typeof n.onclick,'function',`${s} click handler`);return n.onclick({target:n});},input(s,value){const n=node(s);n.value=value;assert.equal(typeof n.oninput,'function',`${s} input handler`);return n.oninput({target:n});},change(s,value){const n=node(s);if(typeof value==='boolean')n.checked=value;else n.value=value;assert.equal(typeof n.onchange,'function',`${s} change handler`);return n.onchange({target:n});}};
 }
@@ -64,11 +64,11 @@ test('lesson and step navigation preserve all edits; quick save stays in the cur
   const u=ui({lessons});await u.open();u.input('#ce-title','한 번 입력한 수업명');u.click('[data-step="1"]');
   u.input(title(0),'학생 관찰');u.input('[data-session="0"][data-field="minutes"]','45');u.input('[data-session="0"][data-field="bridge"]','제공된 관찰 사진부터 시작');
   u.input(record(0,'mode'),'submission');u.input(record(0,'completion'),'활동지 사진과 설명 제출');u.input(record(0,'original'),'학생이 작성한 관찰 내용');u.input(record(0,'process'),'식물의 특징을 관찰하고 기록함');
-  u.change('[data-sub-type="0:document"]',false);u.change('[data-sub-sharing="0"]','class');
+  u.change('[data-sub-type="0:document"]',false);assert.equal(u.all('[data-sub-sharing]').length,0);assert.doesNotMatch(u.html,/교사 확인 후 우리 반 공개/);
   u.click('[data-asset="0:worksheet"]');u.modal.querySelector('#ca-url').value='https://example.test/observation.pdf';u.modal.querySelector('#ca-apply').onclick();
   u.click('[data-lesson="1"]');u.input(title(1),'학생 비교');u.click('[data-lesson="0"]');assert.equal(u.node(title(0)).value,'학생 관찰');assert.equal(u.node(record(0,'process')).value,'식물의 특징을 관찰하고 기록함');
   u.click('[data-step="0"]');assert.equal(u.node('#ce-title').value,'한 번 입력한 수업명');u.click('[data-step="1"]');await u.click('#ce-quick-save');
-  assert.equal(u.node('#ce-step-1').hidden,false);assert.match(u.node('#ce-message').textContent,/저장했습니다/);const s=u.saved.plan.variants[0].sessions[0];assert.equal(s.minutes,45);assert.equal(s.bridge,'제공된 관찰 사진부터 시작');assert.equal(s.assets.worksheet.url,'https://example.test/observation.pdf');assert.deepEqual(s.submissions.types,['photo','text']);assert.equal(s.submissions.sharing,'class');assert.equal(s.record.process,'식물의 특징을 관찰하고 기록함');assert.equal(u.saved.plan.variants[0].sessions[1].title,'학생 비교');
+  assert.equal(u.node('#ce-step-1').hidden,false);assert.match(u.node('#ce-message').textContent,/저장했습니다/);const s=u.saved.plan.variants[0].sessions[0];assert.equal(s.minutes,45);assert.equal(s.bridge,'제공된 관찰 사진부터 시작');assert.equal(s.assets.worksheet.url,'https://example.test/observation.pdf');assert.deepEqual(s.submissions.types,['photo','text']);assert.equal(s.submissions.sharing,'teacher');assert.equal(s.record.process,'식물의 특징을 관찰하고 기록함');assert.equal(u.saved.plan.variants[0].sessions[1].title,'학생 비교');
   await u.open();u.click('[data-step="1"]');assert.equal(u.node(title(0)).value,'학생 관찰');
 });
 
@@ -172,4 +172,24 @@ test('지원되지 않은 웹교재는 자동으로 읽었다고 표시하지 �
  const u=ui({lessons:[]});await u.open();u.click('[data-step="1"]');u.click('#ce-web-course');
  const m=u.modal;m.querySelector('#cw-url').value='https://other.example/joseon';m.querySelector('#cw-check').onclick();
  assert.equal(m.querySelector('#cw-add').disabled,true);assert.match(m.querySelector('#cw-error').textContent,/조선 6차시만/);
+});
+
+test('원본 차시의 교사·학생 자료를 구분해 처음에만 가져오고, 이름과 소개도 초안으로 보낸다',async()=>{
+  const links=[
+    {lesson_id:1,label:'선생님용 수업슬라이드',url:'/lessons/초2-인공지능/5차시-선생님용.html'},
+    {lesson_id:'1',label:'학생용 그래프탐정 체험',url:'/lessons/초2-인공지능/5차시-학생용.html'},
+    {lesson_id:null,label:'공통 지도안',url:'https://example.com/private'},
+    {lesson_id:2,label:'교사용 해설',url:'https://example.com/teacher'}
+  ];
+  const u=ui({lessons,links,files:[{lesson_id:1,name:'수학 활동지.pdf',id:99}]});
+  await u.open();u.input('#ce-title','새 교재');await u.click('#ce-quick-save');
+  const [one,two]=u.saved.plan.variants[0].sessions;
+  assert.equal(one.assets.ppt.url,links[0].url);assert.equal(one.assets.app.url,links[1].url);
+  assert.equal(one.assets.worksheet.fileId,'99');assert.equal(one.assets.guide.url,'');
+  assert.equal(two.assets.app.url,'');assert.equal(two.assets.ppt.url,links[3].url);
+  assert.equal(u.calls.find(c=>c.method==='PUT').body.info.title,'새 교재');
+  assert.equal(u.calls.some(c=>c.method==='PATCH'),false);
+  await u.open();u.click('[data-step="1"]');u.click('[data-asset="0:app"]');
+  u.modal.querySelector('#ca-clear').onclick();await u.click('#ce-quick-save');
+  await u.open();await u.click('#ce-quick-save');assert.equal(u.saved.plan.variants[0].sessions[0].assets.app.url,'');
 });

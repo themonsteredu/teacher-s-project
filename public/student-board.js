@@ -61,6 +61,45 @@ function sbCard(p) {
     :docs.length?`<div class="sc-document">${icon('file')}<span>${esc(docs[0].name)}${docs.length>1?` 외 ${docs.length-1}개`:''}</span></div>`:'';
   return `<article class="sc-post"><div class="sc-post-top"><span class="sc-avatar" aria-hidden="true">${p.mine?'나':'•'}</span><b>${esc(p.student_name)}</b>${p.mine?'<span class="sc-pill">내 제출</span>':''}</div>${gallery}<div class="sc-post-copy"><small>${esc(p.sessionTitle)}</small><h3>${esc(p.title)}</h3>${p.content?`<p>${esc(p.content)}</p>`:''}${files.map(f=>`<button class="sc-file-link" data-subfile="${p.id}" data-index="${f.index}">${icon('download')} ${esc(f.name)}</button>`).join('')}<footer><span>${p.mine?sbCareerLabel(p.careerStatus):'제출 완료'} · ${p.visibility==='class'?'우리 반 공개':'선생님만 열람'}</span><time>${esc(new Date(p.created_at).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}))}</time></footer></div></article>`;
 }
+
+// Old school boards keep their IDs, permissions and personal submissions. Only
+// exact matches from the former textbook change labels or move to the archive.
+function sbBookEdition(programTitle,course) {
+  const book=globalThis.LessonBook;
+  if(!book||programTitle!=='5학년 사회·인공지능 융합수업 · 삼국과 가야 생활 탐구실')return course;
+  const sessions=course.sessions.map(s=>{
+    const n=Number(/^\s*(\d+)\s*차시/.exec(s.title)?.[1]);
+    if(!n||n<4||n>10||book.clean(s.title)!==book.priorTitles[n-4])return s;
+    if(n<=6)return {...s,title:`${n}차시 ${book.historyTitles[n-1]}`};
+    if(course.live)return s;
+    const links=s.materials.links.filter(l=>!['lesson','activity'].some(part=>l.url===`https://5class.vercel.app/#${part}/${n}`));
+    return {...s,archived:true,materials:{...s.materials,links}};
+  });
+  const chosen=sessions.find(s=>s.id===course.activeSession);
+  const activeSession=chosen?.archived&&!chosen.materials.links.length&&!chosen.materials.files.length
+    ?sessions.find(s=>!s.archived)?.id||course.activeSession:course.activeSession;
+  return {...course,activeSession,sessions};
+}
+function sbSessionOptions(sessions,current){
+  const option=(s,i)=>{
+    const label=/^\s*\d+\s*차시/.test(s.title)?s.title:sbLessonTitle(s,i);
+    return `<option value="${esc(s.id)}" ${s.id===current?'selected':''}>${esc(label)}</option>`;
+  };
+  const regular=[], archived=[];
+  sessions.forEach((s,i)=>(s.archived?archived:regular).push(option(s,i)));
+  return regular.join('')+(archived.length?`<optgroup label="이전 교재">${archived.join('')}</optgroup>`:'');
+}
+function sbLessonResources(items,code,studentId,sessionId) {
+  // Keep link rewriting for protected activities and the same file-view routes as the board.
+  const row=(label,action)=>`<strong>${esc(label)}</strong><span>${action} →</span>`;
+  const links=items.links.map(l=>l.kind==='video'
+    ? `<div class="mat-video">${videoEmbed(l.url)}<div class="mat-cap">${esc(l.label||'영상')}</div></div>`
+    : `<a class="sc-resource" href="${esc(careerMaterialUrl(l,code,studentId,sessionId))}" target="_blank" rel="noopener noreferrer">${row(l.label||'수업 자료','열기')}</a>`);
+  const files=items.files.map(f=>/\.html?$/i.test(f.name)||f.mime==='text/html'
+    ? `<a class="sc-resource" href="/api/join-board/${code}/file/${esc(f.id)}/open" target="_blank" rel="noopener noreferrer">${row(f.name,'실행')}</a>`
+    : `<button type="button" class="sc-resource" data-matfile="${esc(f.id)}">${row(f.name,'보기')}</button>`);
+  return [...links,...files].join('');
+}
 async function renderStudentClass(code, join, careerStudentId) {
   const epoch = ++sbViewEpoch;
   const onPage=()=>epoch===sbViewEpoch && location.hash.toLowerCase()===`#/board/${code}`;
@@ -71,55 +110,209 @@ async function renderStudentClass(code, join, careerStudentId) {
   if(!onPage())return;
   // Old code-only drafts cannot establish ownership on a shared tablet.
   sbWrite(`moakit-submission-draft:${code}`,null);sbWrite(`moakit-submission-name:${code}`,null);
+  data.course=sbBookEdition(join.programTitle,data.course);
   let keys=sbDraftKeys(code,data.studentSession);
-  let current=data.course.activeSession, tab='activity', page='today', scope='mine', files=[], previews=[], busy=false, pending=sbRead(keys.draft), message='', feedBusy=false;
-  let readEpoch=0,screenLocked=false,gateError=null;
+  let current=data.course.activeSession, tab='activity', page='today', scope='mine', files=[], previews=[], busy=false, pending=null, message='', feedBusy=false;
+  let readEpoch=0,screenLocked=false,gateError=null,watchTimer=null,voiceDialog=null;
   let draft={student_name:sbRead(keys.name) || '',title:'',content:''};
-  if(pending?.snapshot){draft={student_name:pending.snapshot.student_name,title:pending.snapshot.title,content:pending.snapshot.content};current=pending.snapshot.sessionId;tab='board';}
-  if(!data.course.sessions.some(s=>s.id===current))current=data.course.activeSession;
+
+  // Unsubmitted text and File objects stay in this tab. Only a retry snapshot
+  // (with its original requestId) is persisted in the server-issued draft scope.
+  const parked=new Map();
+  const dirty=()=>!!(files.length||draft.student_name||draft.title||draft.content||pending);
+  function switchLesson(id) {
+    if(id===current)return;
+    if(current&&dirty())parked.set(current,{draft,files,previews,pending,message});
+    current=id;
+    const stored=parked.get(id);
+    parked.delete(id);
+    draft=stored?.draft||{student_name:'',title:'',content:''};
+    files=stored?.files||[];previews=stored?.previews||[];pending=stored?.pending||null;message=stored?.message||'';
+  }
+  const retry=sbRead(keys.draft);
+  if(retry){
+    for(const item of [retry,...(Array.isArray(retry.otherLessons)?retry.otherLessons:[])]){
+      const s=item?.snapshot;
+      if(!s||s.draftScope!==data.studentSession?.draftScope||typeof s.sessionId!=='string')continue;
+      const {otherLessons,...attempt}=item;
+      parked.set(s.sessionId,{draft:{student_name:s.student_name,title:s.title,content:s.content},pending:attempt,files:[],previews:[]});
+    }
+    const sid=retry.snapshot?.sessionId;
+    const resume=(!data.course.live&&parked.has(sid)&&data.course.sessions.some(s=>s.id===sid))?sid:current;
+    if(parked.has(resume)){current=null;switchLesson(resume);tab='board';}
+  }
   const lesson=()=>data.course.sessions.find(s=>s.id===current)||data.course.sessions[0];
-  const dirty=()=>!!(files.length||draft.title||draft.content||pending);
-  const unload=e=>{if(onPage()&&dirty()){e.preventDefault();e.returnValue='';}};
-  window.addEventListener('beforeunload',unload);
-  const cleanup=()=>{if(!onPage()){readEpoch++;dropPreviews();window.removeEventListener('beforeunload',unload);window.removeEventListener('hashchange',cleanup);window.removeEventListener('pageshow',onPageShow);window.removeEventListener('pagehide',suspend);document.removeEventListener?.('visibilitychange',onVisibility);}};
-  window.addEventListener('hashchange',cleanup);
-  function suspend(){if(!onPage())return;readEpoch++;screenLocked=true;gateError=null;feedBusy=false;busy=false;data.posts=[];data.careerRecords=[];data.next=null;render();}
+  const hasWork=()=>!!(files.length||draft.title||draft.content||pending||[...parked.values()].some(x=>x.files.length||x.draft.title||x.draft.content||x.pending));
+  const unload=e=>{if(onPage()&&hasWork()){e.preventDefault();e.returnValue='';}};
+  const stopWatch=()=>{clearTimeout(watchTimer);watchTimer=null;};
+  function closeOverlays(){
+    voiceDialog?.close();voiceDialog=null;
+    document.querySelectorAll?.('.img-lightbox,.file-viewer').forEach(el=>el.remove());
+  }
+  const cleanup=()=>{
+    if(onPage())return;
+    readEpoch++;stopWatch();closeOverlays();dropPreviews();clearParked();
+    window.removeEventListener('beforeunload',unload);window.removeEventListener('hashchange',cleanup);
+    window.removeEventListener('pageshow',onPageShow);window.removeEventListener('pagehide',suspend);
+    document.removeEventListener?.('visibilitychange',onVisibility);
+  };
+  function suspend(){if(!onPage())return;stopWatch();closeOverlays();readEpoch++;screenLocked=true;gateError=null;feedBusy=false;busy=false;data.posts=[];data.careerRecords=[];data.next=null;render();}
   function onPageShow(event){if(event.persisted&&onPage()){suspend();return feed(false,true);}}
   function onVisibility(){if(!onPage())return;if(document.visibilityState==='hidden')suspend();else if(document.visibilityState==='visible')return feed(false,true);}
+  window.addEventListener('beforeunload',unload);window.addEventListener('hashchange',cleanup);
   window.addEventListener('pagehide',suspend);window.addEventListener('pageshow',onPageShow);document.addEventListener?.('visibilitychange',onVisibility);
-  function remember(){sbWrite(keys.draft,pending);}
-  function dropPreviews(){for(const url of previews)if(url)URL.revokeObjectURL(url);previews=[];}
-  function clearFiles(){dropPreviews();files=[];}
+  function remember(){
+    const attempts=[pending,...[...parked.values()].map(x=>x.pending)].filter(Boolean);
+    sbWrite(keys.draft,attempts.length?{...attempts[0],otherLessons:attempts.slice(1)}:null);
+  }
+  function dropPreviews(list=previews){for(const url of list)if(url)URL.revokeObjectURL(url);}
+  function clearFiles(){dropPreviews();files=[];previews=[];}
+  function clearParked(){for(const entry of parked.values())dropPreviews(entry.previews);parked.clear();}
   function discardDraft() {
-    sbWrite(keys.draft,null);sbWrite(keys.name,null);pending=null;draft={student_name:'',title:'',content:''};clearFiles();
+    sbWrite(keys.draft,null);sbWrite(keys.name,null);pending=null;draft={student_name:'',title:'',content:''};clearFiles();clearParked();
   }
   function updateSession(next) {
     if(next.studentSession?.draftScope===data.studentSession?.draftScope)return;
-    discardDraft();keys=sbDraftKeys(code,next.studentSession);
+    closeOverlays();discardDraft();keys=sbDraftKeys(code,next.studentSession);
     message='학생 세션이 변경되어 이전 학생의 작성 내용을 비웠습니다. 본인 계정을 확인하고 제출하세요.';
   }
   function privateFailure(error) {
+    stopWatch();closeOverlays();
     if(error.status===401||error.status===403||error.status===409){discardDraft();keys={draft:null,name:null};data.studentSession=null;}
     data.posts=[];data.careerRecords=[];data.next=null;screenLocked=true;gateError=error;
   }
+  function scheduleWatch(){
+    stopWatch();
+    if(!onPage()||screenLocked||document.visibilityState==='hidden'||!Object.hasOwn(data.course,'revision'))return;
+    // Stagger tablets. A full authenticated feed is only needed on change.
+    watchTimer=setTimeout(poll,8000+Math.floor(Math.random()*2000));
+    watchTimer?.unref?.();
+  }
+  async function poll(){
+    watchTimer=null;
+    if(!onPage()||screenLocked||document.visibilityState==='hidden')return;
+    if(busy||feedBusy){scheduleWatch();return;}
+    const ticket=readEpoch;
+    const valid=()=>onPage()&&!screenLocked&&!busy&&!feedBusy&&ticket===readEpoch;
+    try{
+      const remote=await sbRequest('GET',`${base}/live`);
+      if(!valid())return;
+      if(remote.revision!==data.course.revision||remote.studentSession?.draftScope!==data.studentSession?.draftScope) {
+        return feed(false,true);
+      }
+      const status=document.getElementById('sc-sync');
+      if(status)status.textContent='';
+    }catch(e){
+      if(!valid())return;
+      if([401,403,409].includes(e.status)){readEpoch++;privateFailure(e);render();return;}
+      const status=document.getElementById('sc-sync');
+      if(status)status.textContent='수업 연결을 다시 확인하고 있어요.';
+    }finally{if(ticket===readEpoch)scheduleWatch();}
+  }
   function inputDisabled(){return busy||feedBusy||!!pending;}
+  function renderHistory(active,canSubmit) {
+    const records=page==='records';
+    return `<section class="sc-panel sc-board">
+      <div class="sc-panel-title"><h2>${records?'제출 활동과 기록 상태':active?'내 제출물':'내가 제출한 결과물'}</h2>
+        <span class="sc-privacy">제출물은 선생님과 나만 볼 수 있어요.</span>
+      </div>
+      ${records?`<div class="sc-records">${sbRecordsHtml(data.careerRecords||[])}</div>`
+        :`<div class="sc-grid">${data.posts.map(sbCard).join('')||'<div class="sc-empty">아직 내 제출물이 없습니다.</div>'}
+          ${active&&canSubmit?'<button class="sc-add" id="sc-focus-compose">내 결과물 올리기</button>':''}
+        </div>`}
+      ${data.next?'<button class="btn btn-soft sc-more" id="sc-more">더 보기</button>':''}
+    </section>`;
+  }
+  function renderForm(s,live,recordEnabled) {
+    const settings=s.submissions,photo=settings.types.includes('photo'),doc=settings.types.includes('document');
+    const accepts=[...(photo?['.png','.jpg','.jpeg','.webp','.gif']:[]),...(doc?['.pdf','.ppt','.pptx','.doc','.docx','.xls','.xlsx','.hwp','.hwpx']:[])];
+    const selected=files.length?files.map((f,i)=>({name:f.name,preview:previews[i]})):(pending?.fileNames||[]).map(name=>({name,preview:''}));
+    const disabled=inputDisabled()?'disabled':'';
+    if(!settings.enabled)return '<p class="sc-empty">이 차시는 지금 제출을 받지 않습니다.</p>';
+    return `<section class="sc-panel sc-compose" aria-labelledby="sc-compose-title">
+      <h2 id="sc-compose-title">내 결과물 올리기</h2>
+      ${recordEnabled?`<p class="sc-help">진로기록 제출 안내 · ${esc(s.record.completion)}</p>`:''}
+      <form id="sc-form">
+        <label>이름<input id="sc-name" value="${esc(draft.student_name)}" maxlength="20" autocomplete="off" required ${disabled}></label>
+        ${!live||draft.title?`<label>제목 (선택)<input id="sc-title" value="${esc(draft.title)}" maxlength="120" placeholder="비워두면 이름으로 표시돼요" ${disabled}></label>`:''}
+        <label>${live?'내 답':'설명'} ${selected.length||!settings.types.includes('text')?'(선택)':''}
+          <textarea id="sc-content" rows="3" maxlength="2000" placeholder="${live?'여기에 적어 보세요.':'작품 설명이나 링크를 입력해요'}" ${disabled}>${esc(draft.content)}</textarea>
+        </label>
+        ${photo||doc?`<div class="sc-upload-actions">
+          ${photo?`<button type="button" id="sc-camera" ${disabled}>사진 찍기</button>`:''}
+          <button type="button" id="sc-file" ${disabled}>파일 선택</button>
+        </div>
+        <p class="sc-help">${settings.types.filter(t=>t!=='text').map(t=>SB_TYPES[t]).join(' · ')} 최대 ${SB_MAX_FILES}개, 하나당 20MB</p>
+        <input id="sc-camera-input" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
+        <input id="sc-file-input" type="file" multiple accept="${accepts.join(',')}" hidden>`:''}
+        ${selected.map((f,i)=>`<div class="sc-selected">${f.preview?`<img src="${esc(f.preview)}" alt="선택한 사진 미리보기">`:''}<span>${esc(f.name)}</span><button data-remove-file="${i}" type="button" ${disabled}>빼기</button></div>`).join('')}
+        ${files.length>1?`<p class="sc-help">${files.every(f=>f.type?.startsWith('image/'))?`사진 ${files.length}장을`:`파일 ${files.length}개를`} 한 제출로 올려요.</p>`:''}
+        <p class="sc-visibility">선생님에게 제출 · 다른 학생에게는 보이지 않아요.</p>
+        <button class="sc-submit" type="submit" ${busy?'disabled':''}>${busy?'제출 중…':pending?'같은 제출 다시 확인':'제출하기'}</button>
+        <p id="sc-message" role="status" aria-live="polite">${esc(message)}</p>
+        ${pending&&!busy?'<button class="btn btn-ghost btn-sm" type="button" id="sc-reset">확인 중인 제출 취소</button>':''}
+      </form></section>`;
+  }
+  function renderActivity(s,live) {
+    const all=s.materials;
+    const appLink=l=>l.kind==='aiapp'||/^\/api\/tools\/\d+\/open$/.test(l.url);
+    const appFile=f=>f.purpose==='app'||/\.html?$/i.test(f.name)||f.mime==='text/html';
+    const apps={links:all.links.filter(appLink),files:all.files.filter(appFile)};
+    const other={links:all.links.filter(l=>!appLink(l)),files:all.files.filter(f=>!appFile(f))};
+    const showAll=!!live||(!apps.links.length&&!apps.files.length&&tab==='activity');
+    const items=showAll?all:tab==='materials'?other:apps;
+    const rows=sbLessonResources(items,code,careerStudentId,s.id);
+    return `<section class="sc-panel sc-activity">
+      ${rows?`<div class="sc-app-links">${rows}</div>`:`<p class="sc-note">${live?'선생님의 안내에 따라 활동해요.':'아직 공유된 자료가 없습니다.'}</p>`}
+      ${!live&&tab==='activity'&&s.submissions.enabled?'<button class="btn btn-primary" data-sc-tab="board">활동 결과물 제출하기 →</button>':''}
+    </section>`;
+  }
   function render() {
     if(!onPage())return;
     if(screenLocked){$app.innerHTML=`<div class="login-wrap"><div class="card"><h1>${gateError?'학생 입장을 다시 확인해 주세요':'학생 세션을 확인하고 있어요'}</h1><p role="status">${esc(gateError?.message||'확인이 끝나면 내 제출물과 기록을 표시합니다.')}</p>${gateError?`<a class="btn btn-primary" href="${esc(sbAccountUrl(code))}">학생 계정 확인</a><button class="btn btn-soft" id="sc-session-reload">수업 다시 확인</button><a href="/app#/login">참여 코드로 다시 입장</a>`:''}</div></div>`;document.getElementById('sc-session-reload')?.addEventListener('click',()=>feed(false,true));return;}
-    const s=lesson(), settings=s.submissions, recordEnabled=sbRecordEnabled(data.course,s), active=page==='today', boardTab=tab==='board'||!active;
-    const title=page==='mine'?'내 제출물':page==='records'?'내 진로기록':s.title;
-    const activityLinks=s.materials.links.filter(l=>l.kind==='aiapp');
-    const activityFiles=s.materials.files.filter(f=>f.purpose==='app'||/\.html?$/i.test(f.name));
-    const resources={links:s.materials.links.filter(l=>l.kind!=='aiapp'),files:s.materials.files.filter(f=>!activityFiles.includes(f))};
-    const visiblePosts=data.posts; // Already filtered and authorized by the server.
-    $app.innerHTML=`<div class="student-class"><aside class="sc-sidebar"><a class="sc-brand" href="#/board/${code}"><span aria-hidden="true">🌱</span><span>MOAKIT<small>수업허브</small></span></a><nav aria-label="학생 메뉴">${[['today','book','오늘 수업'],['mine','file','내 제출물'],['records','clock','내 진로기록']].map(([k,i,n])=>`<button data-sc-page="${k}" class="${page===k?'active':''}" aria-pressed="${page===k}">${icon(i)} ${n}</button>`).join('')}</nav><div class="sc-sidebar-bottom"><p>오늘의 배움이<br>더 큰 내일로</p>${data.studentSession?.accountLinked?`<a href="${esc(sbAccountUrl(code))}">내 계정·전체 진로기록</a>`:''}<button id="sc-leave">${data.studentSession?.accountLinked?'로그아웃하고 수업 나가기':'수업 나가기'}</button></div></aside><main class="sc-main"><header class="sc-header">${sbClassBackHtml(code)}<div class="sc-breadcrumb">${icon('book')} ${esc(join.board.title)} <span>참여 코드 ${esc(code.toUpperCase())}</span></div><div class="sc-heading"><div><h1>${esc(title)}</h1><p>${active?esc(s.bridge||'활동하고, 결과물을 남기고, 함께 나눠보세요.'):data.studentSession?.accountLinked?'이 수업에서 내 계정으로 제출한 기록입니다. 다른 수업의 기록은 내 계정에서 확인하세요.':'현재 학생 세션의 제출물입니다. 진로기록을 연결한 수업은 학생 계정으로 참여하세요.'}</p></div>${active?`<nav class="sc-lessons" aria-label="차시 선택">${data.course.sessions.map((x,i)=>`<button data-sc-lesson="${esc(x.id)}" class="${x.id===current?'active':''}" aria-current="${x.id===current?'step':'false'}"><b>${i+1}차시</b><span>${esc(x.title)}</span></button>`).join('')}</nav>`:''}</div>${active?`<nav class="sc-tabs" aria-label="수업 화면">${[['activity','활동하기'],['materials','자료·활동지'],['board','제출 게시판']].map(([k,n])=>`<button data-sc-tab="${k}" class="${tab===k?'active':''}" aria-pressed="${tab===k}">${n}</button>`).join('')}</nav>`:''}</header><div class="sc-body">
-    ${boardTab?`<div class="sc-board-layout ${!active?'without-composer':''}"><section class="sc-panel sc-board"><div class="sc-panel-title"><h2>${page==='records'?'제출 활동과 기록 상태':page==='mine'?'내가 제출한 결과물':'내 제출물'}</h2><span class="sc-privacy">${icon('lock')} 제출물은 선생님과 나만 볼 수 있어요</span></div><div class="sc-feed-status" role="status">${feedBusy?'불러오는 중…':''}</div>${page==='records'?`<div class="sc-records">${sbRecordsHtml(data.careerRecords||[])}</div>`:`<div class="sc-grid">${visiblePosts.map(sbCard).join('')||`<div class="sc-empty">${scope==='mine'||page==='mine'?'아직 내 제출물이 없습니다.':'아직 내 제출물이 없습니다.'}<p>제출한 결과물은 선생님이 먼저 확인합니다.</p></div>`}${active?'<button class="sc-add" id="sc-focus-compose"><span>＋</span>내 결과물 올리기</button>':''}</div>`}${data.next?'<button class="btn btn-soft sc-more" id="sc-more">더 보기</button>':''}</section>
-    ${active?`<section class="sc-panel sc-compose" aria-labelledby="sc-compose-title"><h2 id="sc-compose-title">내 결과물 올리기</h2>${recordEnabled?`<p class="sc-help">진로기록 제출 안내: ${esc(s.record.completion)}</p>`:''}${settings.enabled?`<form id="sc-form"><div class="sc-upload-actions"><button type="button" id="sc-camera" ${inputDisabled()||!settings.types.includes('photo')?'disabled':''}>${icon('camera')} 사진 찍기</button><button type="button" id="sc-file" ${inputDisabled()||!settings.types.some(t=>t!=='text')?'disabled':''}>${icon('upload')} 파일 선택</button></div><p class="sc-help">${settings.types.map(t=>SB_TYPES[t]).join(' · ')}<br>사진 찍기를 여러 번 누르면 계속 담겨요 · 한 번에 ${SB_MAX_FILES}장까지 · 하나당 20MB</p><input id="sc-camera-input" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden><input id="sc-file-input" type="file" multiple accept="${[...(settings.types.includes('photo')?['.png','.jpg','.jpeg','.webp','.gif']:[]),...(settings.types.includes('document')?['.pdf','.ppt','.pptx','.doc','.docx','.xls','.xlsx','.hwp','.hwpx']:[])].join(',')}" hidden>
-    <label>이름<input id="sc-name" value="${esc(draft.student_name)}" maxlength="20" autocomplete="off" placeholder="선생님이 확인할 이름" required ${inputDisabled()?'disabled':''}></label><label>제목 (선택)<input id="sc-title" value="${esc(draft.title)}" maxlength="120" placeholder="비워두면 이름으로 표시돼요" ${inputDisabled()?'disabled':''}></label><label>설명 ${files.length||pending?.fileNames?.length?'(선택)':''}<textarea id="sc-content" rows="3" maxlength="2000" placeholder="작품 설명이나 링크를 입력해요" ${inputDisabled()?'disabled':''}>${esc(draft.content)}</textarea></label>
-    ${(files.length?files.map((f,i)=>({name:f.name,preview:previews[i]})):(pending?.fileNames||[]).map(name=>({name,preview:''}))).map((f,i)=>`<div class="sc-selected">${f.preview?`<img src="${esc(f.preview)}" alt="선택한 사진 미리보기">`:icon('file')}<span>${esc(f.name)}</span><button data-remove-file="${i}" type="button" ${inputDisabled()?'disabled':''}>빼기</button></div>`).join('')}${files.length>1?`<p class="sc-help">사진 ${files.length}장을 한 제출로 올려요. 순서대로 보여집니다.</p>`:''}
-    <div class="sc-visibility"><span>공개 범위</span><strong>${icon('lock')} 선생님에게 제출</strong><small>다른 학생에게는 보이지 않아요.</small></div><button class="sc-submit" type="submit" ${busy?'disabled':''}>${busy?'제출 중…':pending?'같은 제출 다시 확인':'제출하기'}</button><p id="sc-message" role="status" aria-live="polite">${esc(message)}</p>${pending&&!busy?'<button class="btn btn-ghost btn-sm" id="sc-reset" type="button">확인 중인 제출 취소</button>':''}<p class="sc-submit-note">${icon('file')} 제출 확인 → 내 제출물에 보관</p></form>`:'<p class="sc-empty">이 차시는 지금 제출을 받지 않습니다.</p>'}</section>`:''}</div>`:
-    tab==='activity'?`<section class="sc-panel sc-activity"><span class="sc-eyebrow">${esc(data.course.name)} · ${s.minutes}분</span><h2>오늘의 활동을 시작해요</h2><p>${esc(s.bridge||'선생님의 안내에 따라 웹앱 활동을 진행하세요.')}</p><div class="sc-app-links">${activityLinks.map(l=>`<a href="${esc(careerMaterialUrl(l,code,careerStudentId,s.id))}" target="_blank" rel="noopener noreferrer">${icon('monitor')}<span>${esc(l.label||'웹앱 활동 열기')}<small>새 창에서 활동하기</small></span><b>↗</b></a>`).join('')}${studentMaterialsHtml({links:[],files:activityFiles},code,careerStudentId,s.id)}${!activityLinks.length&&!activityFiles.length?'<div class="sc-empty">선생님이 공유한 웹앱이 아직 없습니다.</div>':''}</div><button class="btn btn-primary" data-sc-tab="board">활동 결과물 제출하기 →</button></section>`:`<section class="sc-panel sc-resources"><h2>수업 자료·활동지</h2><p>선생님이 이 수업에 공유한 자료를 확인하세요.</p>${studentMaterialsHtml(resources,code,careerStudentId,s.id)||'<p class="sc-empty">공유된 자료가 아직 없습니다.</p>'}</section>`}
-    <aside class="sc-career-banner">${icon('file')}<div><strong>활동 기록과 연결</strong><p>${recordEnabled?'학생 계정에 연결된 진로기록으로 저장을 요청합니다. 완료 여부는 내 진로기록에서 확인하세요.':'이 차시는 게시판 제출만 받습니다. 진로기록 저장은 수업과 차시의 연결 설정을 따릅니다.'}</p></div><span>${recordEnabled?'진로기록 연결':'게시판 제출'}</span></aside></div></main></div>`;
+    const s=lesson(), active=page==='today', live=active?data.course.live:null;
+    const recordEnabled=sbRecordEnabled(data.course,s);
+    const heading=page==='mine'?'내 제출물':page==='records'?'내 진로기록':s.title;
+    const activity=live?.mode==='submit'?'결과물을 제출해요.':live?.mode==='activity'?'오늘의 활동을 시작해요.':'선생님과 칠판을 봐요.';
+    const showEditor=live?live.mode==='submit':tab==='board';
+    const title=live?(live.instruction||activity):heading;
+    const linked=data.studentSession?.accountLinked;
+    const pages=[['today','오늘 수업'],['mine','내 제출물']];
+    if(linked)pages.push(['records','내 진로기록']);
+    const tabs=[['activity','활동하기'],['materials','자료·활동지'],['board','제출 게시판']];
+    const sessionPicker=active&&!live&&data.course.sessions.length>1;
+    const body=!active?renderHistory(false,false)
+      :live?.mode==='wait'?'<p class="sc-note">선생님이 활동을 열면 이 화면에 나타나요.</p>'
+      :!showEditor?renderActivity(s,live)
+      :live?renderForm(s,live,recordEnabled)
+      :`<div class="sc-board-layout">${renderHistory(true,s.submissions.enabled)}${renderForm(s,null,recordEnabled)}</div>`;
+    $app.innerHTML=`<div class="student-class sc-lesson-book">
+      <header class="sc-masthead">
+        <a class="sc-wordmark" href="#/board/${code}">모아허브</a>
+        <nav aria-label="학생 메뉴">${pages.map(([id,name])=>`<button data-sc-page="${id}" aria-pressed="${page===id}">${name}</button>`).join('')}
+          ${linked?'':`<a href="${esc(sbAccountUrl(code))}" aria-label="로그인하고 내 진로기록 보기">내 진로기록</a>`}</nav>
+        <div class="sc-account">
+          ${linked?`<a href="${esc(sbAccountUrl(code))}"><span class="sc-wide">내 계정·전체 진로기록</span><span class="sc-short">내 계정</span></a>`:''}
+          <button id="sc-leave">${linked?'<span class="sc-wide">로그아웃하고 수업 나가기</span><span class="sc-short">로그아웃</span>':'수업 나가기'}</button>
+        </div>
+      </header>
+      <main class="sc-main${live?' sc-focused':''}">
+        ${sbClassBackHtml(code)}
+        <div class="sc-context">
+          <span>${esc(join.board.title)}${live?` · ${esc(s.title)}`:''}</span>
+          <button id="sc-refresh" type="button" aria-label="수업 새로고침"><span class="sc-wide">수업 </span>새로고침</button>
+        </div>
+        <div class="sc-headline">
+          <h1 aria-live="polite">${esc(title)}</h1>
+          ${sessionPicker?`<select id="sc-list" aria-label="차시 선택">${sbSessionOptions(data.course.sessions,current)}</select>`:''}
+        </div>
+        <div id="sc-sync" role="status"></div>
+        ${active&&!live?`${s.bridge?`<p class="sc-note">${esc(s.bridge)}</p>`:''}
+          <nav class="sc-tabs" aria-label="수업 화면">${tabs.map(([id,name])=>`<button data-sc-tab="${id}" aria-pressed="${tab===id}">${name}</button>`).join('')}</nav>`:''}
+        <div class="sc-body">${body}</div>
+        ${active&&(!live||showEditor)&&s.submissions.enabled?`<p class="sc-record-note">${recordEnabled?'진로기록 저장 여부는 내 진로기록에서 확인하세요.':'이 차시는 게시판 제출만 받습니다.'}</p>`:''}
+      </main>
+    </div>`;
     bind();
   }
   async function feed(append=false,force=false) {
@@ -127,8 +320,10 @@ async function renderStudentClass(code, join, careerStudentId) {
     const ticket=++readEpoch,selectedPage=page,selectedScope=scope,selectedLesson=current;
     const valid=()=>onPage()&&ticket===readEpoch&&page===selectedPage&&scope===selectedScope&&current===selectedLesson;
     const oldPosts=data.posts||[],oldRecords=data.careerRecords||[],oldScope=data.studentSession?.draftScope;
+    const previousCourse=data.course;
+    stopWatch();
     const p=new URLSearchParams();
-    if(page==='today')p.set('lesson',current);
+    if(page==='today'&&!force)p.set('lesson',current);
     if(page!=='today'||scope==='mine')p.set('scope','mine');
     if(append&&data.next)p.set('before',data.next);
     feedBusy=true;screenLocked=true;gateError=null;data.posts=[];data.careerRecords=[];data.next=null;render();
@@ -139,10 +334,12 @@ async function renderStudentClass(code, join, careerStudentId) {
         if(!valid())return;
         updateSession(context);data={...context,posts:[],careerRecords:[],next:null};
         if(oldScope!==context.studentSession?.draftScope)p.delete('before');
-        const next=await sbRequest('GET',`${base}/career-records?${p}`);
-        if(!valid())return;
-        if(next.studentSession?.draftScope!==context.studentSession?.draftScope)throw Object.assign(new Error('학생 세션이 변경되었습니다. 본인 계정으로 수업을 다시 확인하세요.'),{status:409});
-        data={...data,careerRecords:append&&oldScope===context.studentSession?.draftScope?[...oldRecords,...next.records]:next.records,next:next.next};
+        if(context.studentSession?.accountLinked){
+          const next=await sbRequest('GET',`${base}/career-records?${p}`);
+          if(!valid())return;
+          if(next.studentSession?.draftScope!==context.studentSession?.draftScope)throw Object.assign(new Error('학생 세션이 변경되었습니다. 본인 계정으로 수업을 다시 확인하세요.'),{status:409});
+          data={...data,careerRecords:append&&oldScope===context.studentSession?.draftScope?[...oldRecords,...next.records]:next.records,next:next.next};
+        }
       }else{
         const next=await sbRequest('GET',`${base}/submissions?${p}`);
         if(!valid())return;
@@ -150,11 +347,33 @@ async function renderStudentClass(code, join, careerStudentId) {
       }
       screenLocked=false;gateError=null;
     }catch(e){if(valid()){message=e.message;privateFailure(e);}}
-    finally{if(valid()){feedBusy=false;render();}}
+    finally{
+      if(valid()){
+        feedBusy=false;
+        if(!screenLocked){
+          if(page==='records'&&!data.studentSession?.accountLinked)page='today';
+          data.course=sbBookEdition(join.programTitle,data.course);
+          const course=data.course;
+          if(course.live||previousCourse.live)closeOverlays();
+          const nextLesson=course.live?.sessionId||(previousCourse.live||!course.sessions.some(s=>s.id===current)
+            ?course.activeSession:current);
+          const changed=nextLesson!==current;
+          if(changed)switchLesson(nextLesson);
+          if(course.live)tab=course.live.mode==='submit'?'board':'activity';
+          else if(previousCourse.live||changed)tab=pending?'board':'activity';
+          // A refresh can reunite a student with a different lesson. Never render
+          // the previous or unfiltered feed as this lesson's submissions.
+          if(page==='today'&&(changed||p.get('lesson')!==current)){
+            data.posts=[];data.next=null;
+            if(!course.live&&tab==='board')return feed();
+          }
+        }
+        render();scheduleWatch();
+      }
+    }
   }
   function move(fn) {
     if(busy||feedBusy)return;
-    if(dirty()&&!confirm('작성 중인 제출 내용이 있어요. 이 화면에 남겨두고 이동할까요?'))return;
     fn();data.posts=[];data.next=null;render();feed();
   }
   function selectFile(chosen) {
@@ -185,14 +404,24 @@ async function renderStudentClass(code, join, careerStudentId) {
   }
   function bind() {
     const root=document.querySelector('.student-class');
+    // A camera or file chooser can return after the class or account switched.
+    const boundId=current, owner=data.studentSession?.draftScope;
+    const sameDraft=()=>onPage()&&boundId===current&&owner===data.studentSession?.draftScope;
+    root.querySelector('.sc-classback')?.addEventListener('click',e=>{
+      if(busy||(hasWork()&&!confirm('작성 중인 내용이 사라질 수 있어요. 우리 반 목록으로 돌아갈까요?')))e.preventDefault();
+    });
     for(const link of root.querySelectorAll('.sc-app-links a')){
-      if(link.href.split('?')[0]==='https://aitool-green-ten.vercel.app/story-voice/'){
+      if(!data.course.live&&link.href.split('?')[0]==='https://aitool-green-ten.vercel.app/story-voice/'){
         link.onclick=e=>{e.preventDefault();openVoiceActivity()};
       }
     }
-    root.querySelectorAll('[data-sc-tab]').forEach(b=>b.onclick=()=>{if(busy)return;tab=b.dataset.scTab;render();if(tab==='board')feed();});
+    root.querySelectorAll('[data-sc-tab]').forEach(b=>b.onclick=()=>{if(busy||feedBusy||data.course.live)return;tab=b.dataset.scTab;render();if(tab==='board')feed();});
     root.querySelectorAll('[data-sc-page]').forEach(b=>b.onclick=()=>move(()=>{page=b.dataset.scPage;}));
-    root.querySelectorAll('[data-sc-lesson]').forEach(b=>b.onclick=()=>{if(pending)return toast('먼저 확인 중인 제출을 완료해 주세요.',true);if(dirty())return toast('작성 중인 결과물을 먼저 제출해 주세요.',true);move(()=>{current=b.dataset.scLesson;});});
+    root.querySelector('#sc-list')?.addEventListener('change',e=>{
+      if(data.course.live||busy||feedBusy||!data.course.sessions.some(s=>s.id===e.target.value)){e.target.value=current;return;}
+      move(()=>{switchLesson(e.target.value);if(pending)tab='board';});
+    });
+    root.querySelector('#sc-refresh')?.addEventListener('click',()=>{if(!busy&&!feedBusy)return feed(false,true);});
     root.querySelectorAll('[data-sc-scope]').forEach(b=>b.onclick=()=>move(()=>{scope=b.dataset.scScope;}));
     root.querySelectorAll('[data-photo]').forEach(b=>b.onclick=()=>{const p=data.posts.find(p=>String(p.id)===b.dataset.photo),a=sbAttachments(p||{}).find(x=>String(x.index)===b.dataset.index);if(a?.previewUrl)openImageLightbox(a.previewUrl);});
     root.querySelectorAll('[data-subfile]').forEach(b=>b.onclick=()=>openPrivateFile(b,`${base}/submission-file/${b.dataset.subfile}/${b.dataset.index||0}`));
@@ -203,20 +432,25 @@ async function renderStudentClass(code, join, careerStudentId) {
       finally{if(onPage()&&ticket===readEpoch){busy=false;if(screenLocked)render();else await feed();}}
     });
     root.querySelectorAll('[data-career-file]').forEach(b=>b.onclick=()=>openPrivateFile(b,`${base}/career-records/${b.dataset.careerFile}/file/${b.dataset.index||0}`));
-    root.querySelectorAll('[data-matfile]').forEach(b=>b.onclick=()=>openStudentFile(code,b.dataset.matfile));
+    root.querySelectorAll('[data-matfile]').forEach(b=>b.onclick=()=>{
+      const ticket=readEpoch;
+      return openStudentFile(code,b.dataset.matfile,()=>sameDraft()&&!screenLocked&&ticket===readEpoch);
+    });
     root.querySelector('#sc-more')?.addEventListener('click',()=>feed(true));
     root.querySelector('#sc-focus-compose')?.addEventListener('click',()=>{root.querySelector('#sc-compose-title')?.scrollIntoView({behavior:'smooth',block:'start'});root.querySelector('#sc-name')?.focus();});
-    for(const [id,key] of [['sc-name','student_name'],['sc-title','title'],['sc-content','content']]){const el=root.querySelector('#'+id);if(el)el.oninput=e=>{draft[key]=e.target.value;};}
+    for(const [id,key] of [['sc-name','student_name'],['sc-title','title'],['sc-content','content']]){const el=root.querySelector('#'+id);if(el)el.oninput=e=>{if(sameDraft())draft[key]=e.target.value;};}
     root.querySelector('#sc-camera')?.addEventListener('click',()=>root.querySelector('#sc-camera-input').click());
     root.querySelector('#sc-file')?.addEventListener('click',()=>root.querySelector('#sc-file-input').click());
-    for(const id of ['sc-camera-input','sc-file-input'])root.querySelector('#'+id)?.addEventListener('change',e=>{selectFile(e.target.files);e.target.value='';});
+    for(const id of ['sc-camera-input','sc-file-input'])root.querySelector('#'+id)?.addEventListener('change',e=>{if(sameDraft()&&!pending)selectFile(e.target.files);e.target.value='';});
     root.querySelectorAll('[data-remove-file]').forEach(b=>b.onclick=()=>{if(pending)return toast('확인 중인 제출은 바꿀 수 없어요. 먼저 취소해 주세요.',true);removeFile(Number(b.dataset.removeFile));});
     root.querySelector('#sc-reset')?.addEventListener('click',()=>{if(confirm('통신 오류가 났다면 이미 제출되었을 수도 있어요. 내 제출물을 확인한 뒤 취소해 주세요. 취소할까요?')){pending=null;remember();message='새 제출로 다시 작성할 수 있습니다.';render();}});
-    root.querySelector('#sc-form')?.addEventListener('submit',e=>{e.preventDefault();return send();});
+    root.querySelector('#sc-form')?.addEventListener('submit',e=>{e.preventDefault();if(sameDraft())return send();});
     root.querySelector('#sc-leave').onclick=async()=>{
       if(busy)return;
-      if(!confirm(dirty()?'작성 중인 내용이 있습니다. 수업에서 나갈까요?':data.studentSession?.accountLinked?'로그아웃하고 수업에서 나갈까요? 공유기기의 다음 학생은 본인 계정으로 로그인해야 합니다.':'수업에서 나갈까요? 공유기기의 다음 학생은 새 제출 세션으로 입장합니다.'))return;
-      try{await sbRequest('POST',`${base}/leave`,{});sbWrite(keys.draft,null);sbWrite(keys.name,null);pending=null;draft={};clearFiles();location.hash='#/login';}catch(e){toast(e.message,true);}
+      if(!confirm(hasWork()?'작성 중인 내용이 있습니다. 수업에서 나갈까요?':data.studentSession?.accountLinked?'로그아웃하고 수업에서 나갈까요? 공유기기의 다음 학생은 본인 계정으로 로그인해야 합니다.':'수업에서 나갈까요? 공유기기의 다음 학생은 새 제출 세션으로 입장합니다.'))return;
+      stopWatch();busy=true;
+      try{await sbRequest('POST',`${base}/leave`,{});discardDraft();location.hash='#/login';}
+      catch(e){busy=false;toast(e.message,true);scheduleWatch();}
     };
   }
   function openVoiceActivity(){
@@ -242,17 +476,18 @@ async function renderStudentClass(code, join, careerStudentId) {
       draft={student_name:student,title:result.title||'이야기 목소리 비교',content:result.text};
       tab='board';dialog.close();await send();
     };
-    window.submitStoryVoice=transfer;
-    dialog.addEventListener('close',()=>{if(window.submitStoryVoice===transfer)delete window.submitStoryVoice;dialog.remove()},{once:true});
+    voiceDialog=dialog;window.submitStoryVoice=transfer;
+    dialog.addEventListener('close',()=>{if(window.submitStoryVoice===transfer)delete window.submitStoryVoice;if(voiceDialog===dialog)voiceDialog=null;dialog.remove()},{once:true});
   }
   async function send() {
-    if(busy||feedBusy||screenLocked)return;
+    if(busy||feedBusy||screenLocked||!lesson().submissions.enabled||page!=='today')return;
+    if(pending&&pending.snapshot.sessionId!==current)return;
     if(!pending&&(!draft.student_name.trim()||(!draft.content.trim()&&!files.length))){message='이름을 적고 작품 파일이나 내용·링크를 추가하세요.';render();return;}
     if(!pending){pending=submissionAttempt({...draft,sessionId:current,uploadIds:[],draftScope:data.studentSession?.draftScope});pending.fileNames=files.map(f=>f.name);remember();}
     const attempt=pending,ticket=readEpoch;
     const valid=()=>onPage()&&!screenLocked&&ticket===readEpoch&&attempt.snapshot.draftScope===data.studentSession?.draftScope;
     busy=true;message='제출 내용을 확인하고 있어요.';render();
-    let acknowledged=false;
+    let acknowledged=false,paused=false;
     try {
       // 이미 올라간 장은 건너뛰고 남은 장부터 이어 올린다 — 통신이 끊겨도 처음부터 다시 올리지 않는다.
       const wanted=attempt.fileNames||[];
@@ -272,11 +507,14 @@ async function renderStudentClass(code, join, careerStudentId) {
       if(!valid())return;
       acknowledged=true;sbWrite(keys.name,draft.student_name);pending=null;remember();
       draft={student_name:draft.student_name,title:'',content:''};clearFiles();message=submitted.career?.state==='saved'?'제출과 진로기록 저장이 완료되었어요.':submitted.career?.state==='pending'?'제출은 완료되었어요. 내 진로기록에서 저장을 다시 확인해 주세요.':'제출 완료! 선생님에게 전달했어요.';scope='mine';tab='board';
-    }catch(e){if(!valid())return;message=e.name==='AbortError'?'응답이 늦어지고 있어요. 같은 제출 다시 확인을 눌러주세요.':e.message;if(e.status===400){pending=null;remember();}if([401,403,409].includes(e.status))privateFailure(e);}
+    }catch(e){if(!valid())return;message=e.name==='AbortError'?'응답이 늦어지고 있어요. 같은 제출 다시 확인을 눌러주세요.':e.message;if(e.status===400){pending=null;remember();}if(e.status===423)paused=true;if([401,403,409].includes(e.status))privateFailure(e);}
     finally{if(onPage()&&ticket===readEpoch){busy=false;render();}}
-    if(acknowledged&&valid())await feed();
+    if(paused&&valid())await feed(false,true);
+    else if(acknowledged&&valid())await feed();
   }
-  render();await feed();
+  if(document.visibilityState==='hidden')suspend();
+  else if(!data.course.live&&tab==='board')await feed();
+  else {data.posts=[];data.next=null;render();scheduleWatch();}
 }
 function sbLessonTitle(session,index) {
   const title=String(session.title||'').replace(/^\s*\d+\s*차시\s*(?:[·:.\-]\s*)?/,'');
