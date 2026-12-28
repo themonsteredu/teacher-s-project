@@ -1,0 +1,210 @@
+/* These isolated rules also power offline print and the two PDF collections. */
+.pf-job{display:none}
+.pf-page,.pf-page *{box-sizing:border-box;margin:0;padding:0;min-width:0}
+.pf-page{background:#fff;display:block;width:210mm;height:297mm;padding:15mm;margin:0;break-after:page;font-family:CourseDream,"Malgun Gothic",sans-serif;font-weight:400;word-break:keep-all}
+.pf-page:last-child{break-after:auto}
+.pf-page table{table-layout:fixed;width:100%;border-collapse:collapse}
+.pf-page table :is(th,td){color:inherit;line-height:inherit;font-size:inherit;background:transparent;white-space:normal}
+@media print{
+  @page moa-lesson{size:A4;margin:0}
+  html:has(.pf-print),body.pf-print{margin:0!important;padding:0!important;display:block!important;width:auto!important;height:auto!important;overflow:visible!important;background:white!important}
+  body.pf-print>:not(.pf-job){display:none!important}
+  body.pf-print>.pf-job{display:block!important}
+  .pf-page{page:moa-lesson;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}
+.pf-general{display:flex;flex-direction:column;background:white;color:#17291e;font-size:12pt;line-height:1.52;word-break:keep-all;overflow-wrap:anywhere;--pg-green:#16472a;--pg-line:#879b8c}
+.pf-general .pg-meta,.pf-general .pg-head,.pf-general .pg-foot{display:flex;align-items:center;gap:4mm;flex:none;color:var(--pg-green)}
+.pf-general .pg-meta{border-bottom:1.2pt solid var(--pg-green);padding-bottom:2mm;font-size:10pt}
+.pf-general .pg-meta strong{font-size:12pt}
+.pf-general .pg-meta span:last-child{margin-left:auto}
+.pf-general .pg-head{justify-content:space-between;padding:4mm 0 3.2mm}
+.pf-general .pg-head h1{font-size:18pt;letter-spacing:-.55pt;font-weight:700;line-height:1.3}
+.pf-general .pg-head span{font-size:11pt;white-space:nowrap;color:#24382a}
+.pf-general .pg-head i{display:inline-block;width:11mm;margin:0 1.5mm;vertical-align:text-bottom;border-bottom:.65pt solid var(--pg-line)}
+.pf-general .pg-head i:last-child{width:31mm;margin-right:0}
+.pf-general .pg-story{flex:none;font-size:11.5pt;border-left:2.5pt solid var(--pg-green);padding:1mm 0 1mm 3.2mm}
+.pf-general .pg-task{display:flex;flex-direction:column;flex-basis:auto;min-height:0;margin-top:5.6mm;gap:2.4mm}
+.pf-general .pg-task p{display:flex;flex:none;gap:2.4mm;align-items:baseline;letter-spacing:-.11pt}
+.pf-general .pg-task p b{color:var(--pg-green);font-size:13pt;border-bottom:1pt solid var(--pg-green);min-width:5.5mm;text-align:center;line-height:1.23}
+.pf-general .pg-fill{flex:1 0 0px;display:flex;flex-direction:column;min-height:0;margin-left:7.9mm;color:var(--pg-green);font-size:10.5pt}
+.pf-general .pg-draw,.pf-general .pg-options,.pf-general .pg-predict{display:flex;flex:1;gap:3mm;min-height:0}
+.pf-general .pg-draw>div,.pf-general .pg-options>div{flex:1;border:.7pt solid var(--pg-line);padding:2mm 3mm}
+.pf-general .pg-draw+.pg-draw{flex:.5;margin-top:1mm}
+.pf-general .pg-options{gap:0;max-height:22mm}
+.pf-general .pg-options>div{display:flex;align-items:center;justify-content:center;text-align:center;font-size:11.5pt;color:#17291e;padding:2mm 1mm;line-height:1.45}
+.pf-general .pg-options>div+div{border-left:0}
+.pf-general .pg-lines{flex:1;display:flex;flex-direction:column}
+.pf-general .pg-lines>div,.pf-general .pg-caption,.pf-general .pg-predict>span{flex:1;display:flex;align-items:flex-end;padding:0 0 1.7mm;border-bottom:.65pt solid var(--pg-line)}
+.pf-general .pg-caption,.pf-general .pg-predict{flex:none;height:11mm}
+.pf-general .pg-caption:first-child{margin-bottom:2mm}
+.pf-general table{border-collapse:collapse;width:100%;height:100%;table-layout:fixed;text-align:center;color:#17291e;font-size:11pt}
+.pf-general th,.pf-general td{border:.65pt solid var(--pg-line)}
+.pf-general th{height:9mm;color:var(--pg-green);font-size:10.5pt}
+.pf-general .pg-cards{display:grid;grid-template-columns:repeat(5,1fr);flex:1;gap:1mm}
+.pf-general .pg-cards span{display:grid;place-items:center;border:.65pt dashed var(--pg-line);font-size:11pt}
+.pf-general .pg-graph{display:flex;flex-direction:column;justify-content:center;align-items:center;flex:1}
+.pf-general .pg-graph div{display:flex;align-items:center;flex:1;max-height:18mm;width:100%;justify-content:center}
+.pf-general .pg-graph strong{width:25mm}
+.pf-general .pg-graph span{width:18mm;height:100%;border:.6pt solid var(--pg-line)}
+.pf-general .pg-graph span+span{border-left:0}
+.pf-general .pg-graph div+div span{border-top:0}
+.pf-general .pg-foot{margin-top:5mm;padding-top:2.5mm;border-top:.7pt solid var(--pg-green);font-size:9pt;justify-content:space-between}
+.pf-general .pg-foot span:before{content:"";display:inline-block;width:3mm;height:3mm;margin-right:1.5mm;border:.6pt solid var(--pg-green);vertical-align:-.4mm}
+
+.pf-graph.pf-page {
+  --pg-ink: #16472a;
+  --pg-rule: 0.2mm solid #16472a;
+  box-sizing: border-box;
+  width: 210mm;
+  height: 297mm;
+  padding: 15mm;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #fff;
+  color: var(--pg-ink);
+  font: 400 11.2pt/1.48 CourseDream, sans-serif;
+  letter-spacing: -0.025em;
+  word-break: keep-all;
+  text-align: left;
+  break-inside: avoid;
+}
+.pf-graph *, .pf-graph *::before, .pf-graph *::after { box-sizing: border-box; }
+.pf-graph > div { flex: none; }
+.pf-graph h1, .pf-graph h2, .pf-graph p, .pf-graph table, .pf-graph th, .pf-graph td {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  background: transparent;
+}
+.pf-graph b, .pf-graph th { font-weight: 700; }
+.pf-graph .pg-meta, .pf-graph .pg-head, .pf-graph .pg-row, .pf-graph .pg-choices, .pf-graph .pg-exchange {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pf-graph .pg-meta { font-size: 10pt; border-bottom: 0.45mm solid var(--pg-ink); padding-bottom: 1.35mm; }
+.pf-graph .pg-meta b { font-size: 11.5pt; }
+.pf-graph .pg-head { padding-top: 2.5mm; align-items: baseline; }
+.pf-graph .pg-head h1 { font: 700 25pt/1.2 CourseDream, sans-serif; letter-spacing: -0.06em; }
+.pf-graph .pg-name { display: flex; align-items: baseline; gap: 1.6mm; font-size: 11.5pt; }
+.pf-graph .pg-name span:nth-child(2) { margin-left: 5mm; }
+.pf-graph .pg-class, .pf-graph .pg-student { width: 13mm; border-bottom: var(--pg-rule); }
+.pf-graph .pg-student { width: 39mm; }
+.pf-graph .pg-part h2 {
+  display: flex;
+  align-items: center;
+  gap: 2mm;
+  font-size: 13.3pt;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.04em;
+}
+.pf-graph .pg-part h2 b {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  border: 0.35mm solid var(--pg-ink);
+  width: 6.7mm;
+  height: 6.7mm;
+  border-radius: 50%;
+  font-size: 11pt;
+}
+.pf-graph .pg-row { margin-bottom: 1.7mm; }
+.pf-graph .pg-row p { font-size: 10.6pt; }
+.pf-graph .pg-part table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11.6pt; }
+.pf-graph .pg-part th, .pf-graph .pg-part td { border: var(--pg-rule); text-align: center; vertical-align: middle; }
+.pf-graph .pg-old th { width: 32mm; height: 9mm; }
+.pf-graph .pg-old tr:last-child th { height: 11.5mm; }
+.pf-graph .pg-old td span { display: inline-block; width: 13mm; border-bottom: var(--pg-rule); margin-right: 1.5mm; }
+.pf-graph .pg-part .pg-grid { margin-top: 2mm; }
+.pf-graph .pg-grid thead th { height: 9.5mm; font-size: 11pt; }
+.pf-graph .pg-grid tbody th { height: 12.4mm; font-weight: 400; }
+.pf-graph .pg-grid tr > :nth-child(4) { border-left-width: 0.5mm; }
+.pf-graph .pg-choices { font-size: 11.3pt; margin-bottom: 2.7mm; }
+.pf-graph .pg-choices b { display: inline-block; border-bottom: 0.35mm solid currentColor; line-height: 1.23; margin-right: 0.5mm; }
+.pf-graph .pg-code { display: grid; grid-template-columns: repeat(4, 20mm); text-align: center; font-size: 10pt; }
+.pf-graph .pg-code i { display: block; width: 13.5mm; height: 12mm; margin: 0.8mm auto 0; border: 0.3mm solid var(--pg-ink); }
+.pf-graph .pg-solve { width: 87mm; }
+.pf-graph .pg-solve > div { display: flex; align-items: end; margin-top: 6.2mm; gap: 3mm; }
+.pf-graph .pg-solve > div span { flex: 1; border-bottom: var(--pg-rule); }
+.pf-graph .pg-reflect > div { font-size:11pt; padding-top:4mm; height: 10.5mm; border-bottom: var(--pg-rule); }
+.pf-graph .pg-slips .pg-row { font-size: 10.3pt; margin-bottom: 1.5mm; }
+.pf-graph .pg-cut { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 0.22mm dashed var(--pg-ink); border-left: 0.22mm dashed var(--pg-ink); }
+.pf-graph .pg-cut span { display: flex; align-items: center; justify-content: center; height: 11.3mm; font-size: 13pt; font-weight: 700; border-right: 0.22mm dashed var(--pg-ink); border-bottom: 0.22mm dashed var(--pg-ink); }
+
+.pf-page.pf-teacher {
+  --pt-ink: #16472a;
+  --pt-rule: 0.18mm solid var(--pt-ink);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  color: #192c23;
+  font-size: 11pt;
+  line-height: 1.49;
+  letter-spacing: -0.025em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  break-inside: avoid;
+}
+.pf-teacher > * { flex: none; }
+.pf-teacher :is(h1,h2,b,dt,th) { font-weight: 700; color: var(--pt-ink); }
+.pf-teacher .pt-meta, .pf-teacher h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--pt-ink);
+}
+.pf-teacher .pt-meta {
+  padding-bottom: 1.4mm;
+  border-bottom: 0.45mm solid var(--pt-ink);
+  font-size: 10pt;
+}
+.pf-teacher h1 {
+  text-align: center;
+  padding: 3.7mm 0 3.2mm;
+  font-size: 21pt;
+  letter-spacing: -0.05em;
+  line-height: 1.22;
+  border-bottom: var(--pt-rule);
+}
+.pf-teacher h1 span { font-size: 14pt; margin-right: 1.7mm; }
+.pf-teacher h2 {
+  font-size: 12.4pt;
+  letter-spacing: -0.035em;
+  padding-bottom: 0.9mm;
+  border-bottom: 0.35mm solid var(--pt-ink);
+}
+.pf-teacher h2 span { font-size: 10pt; font-weight: 400; }
+.pf-teacher .pt-row {
+  display: grid;
+  grid-template-columns: 26mm 1fr;
+  align-items: baseline;
+  padding: 0.8mm 0;
+}
+.pf-teacher dt, .pf-teacher th { font-size: 10.2pt; letter-spacing: -0.03em; }
+.pf-teacher .pt-goals .pt-row:first-child dd { white-space: pre-wrap; }
+.pf-teacher table { width: 100%; table-layout: fixed; border-collapse: collapse; font: inherit; }
+.pf-teacher tr { border-bottom: 0.17mm solid #71917d; }
+.pf-teacher tr:last-child { border-bottom: var(--pt-rule); }
+.pf-teacher th, .pf-teacher td { text-align: left; padding: 2.1mm 0; vertical-align: middle; }
+.pf-teacher th { width: 26mm; font-size: 10.6pt; }
+.pf-teacher th span { display: block; font-weight: 400; font-size: 9.7pt; }
+.pf-teacher .pt-question, .pf-teacher td p { display: block; margin-top: 0.6mm; }
+.pf-teacher .pt-guidance .pt-row { padding: 1.1mm 0; }
+.pf-teacher .pt-assessment { border-bottom: 0.4mm solid var(--pt-ink); }
+.pf-teacher .pt-assessment dl { padding: 1.2mm 0; }
+.pf-teacher .pt-assessment dd { position: relative; padding-right: 7mm; }
+.pf-teacher .pt-assessment dd::after {
+  content: "";
+  position: absolute;
+  top: 0.19em;
+  right: 1mm;
+  width: 3.3mm;
+  height: 3.3mm;
+  border: var(--pt-rule);
+}

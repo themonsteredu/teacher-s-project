@@ -119,6 +119,8 @@ async function renderStudentClass(code, join, careerStudentId) {
   // Unsubmitted text and File objects stay in this tab. Only a retry snapshot
   // (with its original requestId) is persisted in the server-issued draft scope.
   const parked=new Map();
+  // Volatile pupil work is scoped to one tab, identity and session. No auto-submit.
+  const workbooks=new Map();
   const dirty=()=>!!(files.length||draft.student_name||draft.title||draft.content||pending);
   function switchLesson(id) {
     if(id===current)return;
@@ -169,6 +171,7 @@ async function renderStudentClass(code, join, careerStudentId) {
   function clearFiles(){dropPreviews();files=[];previews=[];}
   function clearParked(){for(const entry of parked.values())dropPreviews(entry.previews);parked.clear();}
   function discardDraft() {
+    workbooks.clear();
     sbWrite(keys.draft,null);sbWrite(keys.name,null);pending=null;draft={student_name:'',title:'',content:''};clearFiles();clearParked();
   }
   function updateSession(next) {
@@ -232,6 +235,7 @@ async function renderStudentClass(code, join, careerStudentId) {
     return `<section class="sc-panel sc-compose" aria-labelledby="sc-compose-title">
       <h2 id="sc-compose-title">내 결과물 올리기</h2>
       ${recordEnabled?`<p class="sc-help">진로기록 제출 안내 · ${esc(s.record.completion)}</p>`:''}
+      ${live&&workbooks.get(s.id)?.summary()&&settings.types.includes('text')?`<button type="button" class="btn btn-soft" id="sc-bring-work" ${disabled}>활동 기록 가져오기</button>`:''}
       <form id="sc-form">
         <label>이름<input id="sc-name" value="${esc(draft.student_name)}" maxlength="20" autocomplete="off" required ${disabled}></label>
         ${!live||draft.title?`<label>제목 (선택)<input id="sc-title" value="${esc(draft.title)}" maxlength="120" placeholder="비워두면 이름으로 표시돼요" ${disabled}></label>`:''}
@@ -262,8 +266,14 @@ async function renderStudentClass(code, join, careerStudentId) {
     const showAll=!!live||(!apps.links.length&&!apps.files.length&&tab==='activity');
     const items=showAll?all:tab==='materials'?other:apps;
     const rows=sbLessonResources(items,code,careerStudentId,s.id);
+    if(live?.mode==='activity'&&live.workbook===true&&!workbooks.has(s.id)&&globalThis.MoaStudy&&globalThis.LessonBook){
+      const work=MoaStudy.create(LessonBook.guide(s.title,s.minutes));
+      if(work)workbooks.set(s.id,work);
+    }
+    const enabled=live?.mode==='activity'&&live.workbook===true&&workbooks.has(s.id);
     return `<section class="sc-panel sc-activity">
-      ${rows?`<div class="sc-app-links">${rows}</div>`:`<p class="sc-note">${live?'선생님의 안내에 따라 활동해요.':'아직 공유된 자료가 없습니다.'}</p>`}
+      ${enabled?'<div id="sc-workbook"></div>':''}
+      ${rows?`<div class="sc-app-links">${rows}</div>`:enabled?'':`<p class="sc-note">${live?'선생님의 안내에 따라 활동해요.':'아직 공유된 자료가 없습니다.'}</p>`}
       ${!live&&tab==='activity'&&s.submissions.enabled?'<button class="btn btn-primary" data-sc-tab="board">활동 결과물 제출하기 →</button>':''}
     </section>`;
   }
@@ -407,6 +417,15 @@ async function renderStudentClass(code, join, careerStudentId) {
     // A camera or file chooser can return after the class or account switched.
     const boundId=current, owner=data.studentSession?.draftScope;
     const sameDraft=()=>onPage()&&boundId===current&&owner===data.studentSession?.draftScope;
+    const work=root.querySelector('#sc-workbook');
+    if(work)workbooks.get(current)?.mount(work,data.course.live.phase,data.course.live.instruction);
+    root.querySelector('#sc-bring-work')?.addEventListener('click',()=>{
+      if(!sameDraft()||busy||pending)return;
+      const value=workbooks.get(current)?.summary();
+      if(!value||draft.content.trim()&&!confirm('작성 중인 답을 내 활동 기록으로 바꿀까요?'))return;
+      draft.content=value.slice(0,2000);
+      const field=root.querySelector('#sc-content');field.value=draft.content;field.focus();
+    });
     root.querySelector('.sc-classback')?.addEventListener('click',e=>{
       if(busy||(hasWork()&&!confirm('작성 중인 내용이 사라질 수 있어요. 우리 반 목록으로 돌아갈까요?')))e.preventDefault();
     });

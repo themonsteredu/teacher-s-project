@@ -302,3 +302,17 @@ test('legacy Career Log integration recognizes a temporary assignment and blocks
   config.live.mode='wait';
   assert.equal(await ingest(),'career_program_not_assigned');
 });
+
+test('embedded activity is opt-in for one class and is absent in wait and submission modes',async()=>{
+  const f=fixture(), cookie=await f.open();
+  let rev=null;
+  for(const mode of ['activity','wait','activity','submit']){
+    const r=await f.set(rev,action({mode,workbook:true,linkIds:[],fileIds:[]}));
+    assert.equal(r.status,200);
+    rev=r.result.config.revision;
+    const {course}=(await f.get(join+'/submissions',cookie)).result;
+    assert.equal(course.live.workbook,mode==='activity'?true:undefined);
+    assert.equal(course.sessions[0].submissions.enabled,mode==='submit');
+    assert.deepEqual(course.sessions[0].materials,{links:[],files:[]});
+  }
+});

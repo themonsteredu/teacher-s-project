@@ -66,6 +66,7 @@
   function display(data, config, preferred) {
     const {program:p,board:b}=data, sessions=sessionsOf(data,config);
     if(!sessions.length){location.hash=b?'#/boardview/'+b.id:'#/program/'+p.id;return;}
+    const workbooks=new Map();
     const target = location.hash;
     const current=() => location.hash===target && $app.contains(frame);
     const frame=document.createElement('div');
@@ -126,6 +127,8 @@
           <div class="lr-foot"><button data-do="notes" class="lr-link" aria-expanded="${guideOpen}">${guideOpen?'지도안 접기':'지도안 보기'}</button>
           <button class="lr-go" data-do="start">${config?.live?'수업 이어가기':'수업 시작하기'} <span aria-hidden="true">→</span></button></div>
         </section></div>
+        ${globalThis.MoaStudy?.find(g)?`<div class="sw-printers"><button data-print="sheet">활동지 인쇄</button><button data-print="guide">지도안 인쇄</button></div>
+        ${guideOpen?MoaStudy.guide(g):''}`:''}
         ${notice()}
         ${selects()}
         ${b?`<div class="lr-base">${status()}</div>`:''}
@@ -152,11 +155,11 @@
       return `<main class="lr-blackboard">
         <div class="lr-top"><button data-do="home">← 목차</button><span>${pad(index)} · ${esc(g.name)}</span><span>${no(phase)} / 05</span>
         ${frame.requestFullscreen?'<button data-do="full">전체 화면</button>':''}</div>
-        <section class="lr-display">
+        ${workbooks.has(s.id)?`<div class="sw-mount"></div><div class="lr-tools">${teacher.join('')}<button data-do="reset-study">이 차시 다시 하기</button></div>`:`<section class="lr-display">
           <p>${esc(step.label)}</p><h1 aria-live="polite">${esc(questions)}</h1>
           ${showGraph?graph(phase,reversed):''}
           <div class="lr-tools">${showGraph?'<button class="lr-link" data-do="reverse">순서 바꾸기</button>':''}${teacher.join('')}</div>
-        </section>
+        </section>`}
         ${notice()}
         <div class="lr-nav">
           <button data-do="prev" ${phase===0?'disabled':''}>← 이전</button>
@@ -176,8 +179,9 @@
           ${!s.submissions?.enabled?`<p class="lr-hint">이 차시는 제출이 꺼져 있어요. <a href="#/boardview/${b.id}">반 설정</a></p>`:''}
           <label>학생에게 보낼 안내<textarea rows="3" id="lr-message" maxlength="250" required>${esc(instruction)}</textarea></label>
           <fieldset id="lr-share" ${mode==='activity'?'':'hidden'}><legend>함께 열 자료</legend>
+            ${globalThis.MoaStudy?.find(s.guide)?`<label><input id="lr-workbook" type="checkbox" ${choice.workbook?'checked':''}><span>교재 활동 · ${esc(s.guide.steps[phase].label)}</span></label>`:''}
             ${available.map(x=>`<label><input type="checkbox" value="${esc(x.id)}" name="${x.type}Ids" ${choice.checked.has(x.type+':'+x.id)?'checked':''}><span>${x.common?'공통 · ':''}${esc(x.name)}</span></label>`).join('')}
-            <p class="lr-hint">자료를 선택하지 않으면 안내만 보냅니다.</p>
+            <p class="lr-hint">항목을 모두 해제하면 안내만 보냅니다.</p>
           </fieldset>
           <p class="lr-hint">이미 연 외부 웹앱은 학생 기기에서 계속 실행될 수 있어요.</p>
           <div class="lr-foot"><button type="button" data-do="cancel">취소</button><button class="lr-go" type="submit">${modeName[mode]}</button></div>
@@ -205,11 +209,13 @@
     function draw() {
       if(!current())return;
       const s=sessions[index],g=s.guide,items=materialList(data,sessions,s);
+      if(show&&!workbooks.has(s.id)&&globalThis.MoaStudy?.find(g))workbooks.set(s.id,MoaStudy.create(g));
       document.title=g.name+' · 모아허브';
       frame.querySelector('dialog[open]')?.close?.();
       frame.innerHTML=(show?screen(s,g,items):home(s,g,items))+
         (choice?picker(s,items):'');
       const find=selector=>frame.querySelector(selector);
+      if(show&&workbooks.has(s.id))workbooks.get(s.id).mount(find('.sw-mount'),phase);
       const dialog=find('dialog');
       if(dialog){
         dialog.showModal();
@@ -221,7 +227,8 @@
           const ids=k=>choice.mode==='activity'?Array.from(frame.querySelectorAll('input[name="'+k+'Ids"]:checked'),x=>x.value):[];
           const linkIds=ids('link');
           const linkUrls=Object.fromEntries(data.links.filter(l=>linkIds.includes(String(l.id))).map(l=>[l.id,l.url]));
-          send({sessionId:s.id,phase,mode:choice.mode,instruction,linkIds,linkUrls,fileIds:ids('file')});
+          const workbook=choice.mode==='activity'&&find('#lr-workbook')?.checked===true;
+          send({sessionId:s.id,phase,mode:choice.mode,instruction,linkIds,linkUrls,fileIds:ids('file'),...(workbook?{workbook}: {})});
         };
       }
       const lesson=find('#lr-lesson');
@@ -235,6 +242,11 @@
         const btn=e.target.closest('button');
         if(!btn||btn.disabled||saving)return;
         const d=btn.dataset;
+        if(d.print)return MoaPaper.print(g,d.print);
+        if(d.do==='reset-study'){
+          if(confirm('이 칠판에서 작성한 이 차시의 기록을 지울까요? 학생의 기록은 유지됩니다.'))workbooks.get(s.id)?.reset();
+          return;
+        }
         if(d.view!=null){
           if(document.fullscreenElement===frame)document.exitFullscreen().catch(()=>{});
           return openFileViewer(Number(items[d.view].id));
@@ -249,7 +261,8 @@
           choice.mode=d.mode;
           choice.instruction=find('#lr-message').value;
           if(choice.instruction===defaultInstruction(old))choice.instruction=defaultInstruction(d.mode);
-          choice.checked=new Set(Array.from(frame.querySelectorAll('input:checked'),x=>x.name.slice(0,-3)+':'+x.value));
+          choice.workbook=!!find('#lr-workbook')?.checked;
+          choice.checked=new Set(Array.from(frame.querySelectorAll('input[name]:checked'),x=>x.name.slice(0,-3)+':'+x.value));
           draw();return;
         }
         if(d.phase!=null){phase=Number(d.phase);reversed=false;show=true;}
@@ -266,8 +279,11 @@
             (document.fullscreenElement?document.exitFullscreen():frame.requestFullscreen()).catch(()=>toast('이 기기에서는 전체 화면을 열 수 없습니다.',true));return;
           case 'choose':{
             if(stale){navigate();return;}
-            const mode=phase<2?'wait':phase===4&&s.submissions?.enabled?'submit':'activity';
-            choice={mode,instruction:defaultInstruction(mode),checked:new Set(items.filter(x=>x.primary&&!x.staff).map(x=>x.type+':'+x.id))};
+            const live=config?.live;
+            const exitOpen=live?.sessionId===s.id&&live.phase===4&&live.mode==='activity'&&live.workbook;
+            const offerSubmit=phase===4&&s.submissions?.enabled&&(!workbooks.has(s.id)||exitOpen);
+            const mode=phase<2?'wait':offerSubmit?'submit':'activity';
+            choice={mode,workbook:true,instruction:defaultInstruction(mode),checked:new Set(items.filter(x=>x.primary&&!x.staff&&!(g.graph&&workbooks.has(s.id))).map(x=>x.type+':'+x.id))};
             break;
           }
           case 'restore':
@@ -278,10 +294,12 @@
           case 'reload':navigate();return;
         }
         draw();
-        if(!choice&&d.do!=='notes'&&d.do!=='cancel')window.scrollTo(0,0);
+        if(!choice&&d.do!=='notes'&&d.do!=='cancel'){frame.scrollTop=0;window.scrollTo(0,0);}
       };
       function defaultInstruction(mode){
-        return (mode==='wait'?'전자칠판을 보며 함께 생각해요.':g.steps[phase].prompt).slice(0,250);
+        if(mode==='wait')return '전자칠판을 보며 함께 생각해요.';
+        if(mode==='submit'&&workbooks.has(s.id))return '내가 만든 기록을 읽고 제출해요.';
+        return (globalThis.MoaStudy?.promptFor(g,phase)||g.steps[phase].prompt).slice(0,250);
       }
     }
     draw();window.scrollTo(0,0);
